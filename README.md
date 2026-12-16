@@ -90,19 +90,58 @@ Target genes, predictors and every other setting default to the manuscript's val
 
 For every target gene, feature set, model and split, `run_scmultipredict()` returns the metrics (Spearman correlation,
 R², RMSE, numbers of cells and predictors) and, optionally, the observed and predicted expression of each cell.
-`write_results()` saves them with the settings used.
+`write_results()` saves them with the settings used:
+
+| File | Contents |
+|---|---|
+| `metrics.csv` | One row per target gene, feature set, model and split |
+| `predictions.csv.gz` | Observed and predicted expression of each cell (if predictions were kept) |
+| `failed.csv` | Target genes that stopped with an error, with the error message (only if any failed) |
+| `rna_predictors_<feature set>.txt` | RNA predictor genes (RNA-only and RNA + ATAC) |
+| `atac_features_<feature set>.csv` | ATAC peaks or bins of each target gene (ATAC-only and RNA + ATAC) |
+| `config.yaml` | Every setting used |
 
 ## Repository layout
 
-| Folder | Contents |
-|---|---|
-| [`package/`](package/) | R package for applying scMultiPreDICT to new paired RNA–ATAC data |
-| [`nextflow/`](nextflow/) | Nextflow pipeline that runs the package on many samples and populations on a Slurm cluster |
-| [`paper_pipeline/`](paper_pipeline/) | The pipeline code that produced the manuscript results, and the scripts that submitted each run |
-| [`manuscript/`](manuscript/) | Scripts that generate the manuscript figures and tables from the pipeline outputs |
-| [`DATA_SOURCES.md`](DATA_SOURCES.md) | Accessions and links of every dataset, reference and resource used in the manuscript |
+```text
+scMultiPreDICT/
+├── package/                 R package for new paired RNA–ATAC data
+│   ├── R/                   Package functions
+│   ├── tests/               Unit tests
+│   ├── vignettes/           Worked example
+│   └── inst/extdata/        Default settings (default_config.yaml)
+├── nextflow/                Nextflow pipeline: the package on many samples and populations (Slurm)
+│   ├── main.nf              Pipeline steps
+│   ├── nextflow.config      Parameters and profiles
+│   ├── run_nextflow.sbatch  Launcher
+│   ├── bin/                 R script of each pipeline step
+│   ├── envs/                Conda environment
+│   └── assets/              Example samplesheets and QC settings
+├── paper_pipeline/          Pipeline code that produced the manuscript results
+│   ├── preprocessing/       Format conversion, fragment indexing, PBMC donor 1 QC
+│   ├── dataset_preparation/ Cell-type labels, populations and input objects of each sample
+│   ├── combined/            RNA + ATAC arm (QC, split and target genes, then models)
+│   ├── rna_only/            RNA-only arm
+│   ├── atac_only/           ATAC-only arm
+│   ├── shared/              XGBoost and PyTorch model jobs, cross-sample MLP, gene annotation
+│   └── run_scripts/         Scripts that submitted every manuscript run
+├── manuscript/              Figure and table scripts, one folder per analysis
+│   ├── 01_data_qc/ … 06_compute_cost/
+│   └── 07_supplementary/    Supplementary figure pages and tables
+├── assets/                  Framework figure
+├── DATA_SOURCES.md          Accessions and links of all public data
+├── CITATION.cff             Citation metadata
+└── LICENSE
+```
+
+Each of `package/`, `nextflow/`, `paper_pipeline/` and `manuscript/` has its own README.
 
 ## Data and reproducibility
+
+The main analysis covers 29 cell populations: 5 whole tissues (mouse embryo E7.5, mouse brain, human PBMC, heart and
+lung) and 24 cell types within them. Further samples are used for cross-sample transfer (mouse embryo, human PBMC),
+developmental stages (mouse embryo E8.0–E8.75) and cancer (sinonasal normal mucosa, sinonasal squamous cell carcinoma
+and lung adenocarcinoma).
 
 The public data the manuscript starts from are listed in [DATA_SOURCES.md](DATA_SOURCES.md). The target gene lists,
 per-gene metrics, predictions and processed objects of the manuscript are archived on Zenodo:
