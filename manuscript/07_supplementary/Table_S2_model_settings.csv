@@ -1,0 +1,9 @@
+Model,Implementation,Settings
+OLS,R stats::lm,—
+Ridge,"glmnet, cv.glmnet",α = 0; λ by 10-fold cross-validation (lambda.min)
+Lasso,"glmnet, cv.glmnet",α = 1; λ by 10-fold cross-validation (lambda.min)
+Elastic Net,"glmnet, cv.glmnet",α = 0.5; λ by 10-fold cross-validation (lambda.min)
+Random Forest,ranger,100 trees; mtry = ⌊p/3⌋; seed 123
+XGBoost,xgboost,Up to 500 rounds; learning rate 0.05; maximum depth 6; row and column subsampling 0.8; minimum child weight 1; γ = 0; L1 = 0; L2 = 1; early stopping after 20 rounds without lower validation RMSE; seed 123
+MLP,PyTorch,"Three hidden layers (256, 128 and 64 units; ReLU; dropout 0.1); AdamW, learning rate 0.001, weight decay 10⁻⁴ on weight matrices; batch size 256; mean squared error; up to 100 epochs, early stopping after 10 epochs without lower validation loss; seed 123"
+ResNet,PyTorch,"Linear input layer to 128 units, three residual blocks (batch normalization, linear, ReLU, dropout 0.1, linear, dropout 0.1) (Gorishniy et al., 2021), then batch normalization, ReLU and a linear output; AdamW, learning rate 0.001, weight decay 10⁻⁴ on weight matrices; batch size 256; mean squared error; up to 200 epochs, early stopping after 15 epochs without lower validation loss; seed 123"

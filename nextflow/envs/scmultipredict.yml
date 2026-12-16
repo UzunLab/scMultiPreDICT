@@ -1,0 +1,28 @@
+# Software of the pipeline's R steps: R 4.3.3 and the package versions used for the paper (see package/renv.lock).
+# Nextflow builds this environment once (-profile conda) and reuses it.
+name: scmultipredict
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.3.3
+  - r-seurat=5.3.0
+  - r-seuratobject=5.2.0
+  - r-signac=1.14.0
+  - r-matrix=1.6_5
+  - r-rann=2.6.2
+  - r-irlba=2.3.5.1
+  - r-glmnet=4.1_10
+  - r-ranger=0.17.0
+  - r-xgboost=3.0.5
+  - r-data.table=1.17.8
+  - r-yaml=2.3.10
+  - bioconductor-genomicranges=1.54.1
+  - bioconductor-genomeinfodb=1.38.1
+  - bioconductor-iranges=2.36.0
+  - bioconductor-ensembldb=2.26.0
+  - bioconductor-bsgenome.hsapiens.ucsc.hg38=1.4.5
+  - bioconductor-bsgenome.mmusculus.ucsc.mm10=1.4.3
+  - bioconductor-ensdb.hsapiens.v86=2.99.0
+  - bioconductor-ensdb.mmusculus.v79=2.99.0
+  - macs2=2.2.9.1

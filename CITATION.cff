@@ -1,24 +1,17 @@
-# Citation File Format (CFF) for scMultiPreDICT
-# See: https://citation-file-format.github.io/
-
 cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata below."
-
-title: "scMultiPreDICT: A Computational Framework for Predicting Gene Expression from Single-Cell Multiome Data"
+title: "scMultiPreDICT: Gene expression prediction from single-cell multiome data"
 version: 1.0.0
-date-released: 2026-01-19
+date-released: 2026-12-12
 license: MIT
 type: software
-
-repository-code: "https://github.com/yourusername/scMultiPreDICT"
-url: "https://github.com/yourusername/scMultiPreDICT"
-
+repository-code: "https://github.com/UzunLab/scMultiPreDICT"
+url: "https://github.com/UzunLab/scMultiPreDICT"
 authors:
-  - family-names: "Uzun"
-    given-names: "Lab"
-    # orcid: "https://orcid.org/XXXX-XXXX-XXXX-XXXX"  # TODO: Add your ORCID
+  - family-names: "Manful"
+    given-names: "Ewura-Esi"
+    email: "evm5863@psu.edu"
     affiliation: "Pennsylvania State University"
-
 keywords:
   - single-cell genomics
   - multiome sequencing
@@ -28,28 +21,9 @@ keywords:
   - scATAC-seq
   - chromatin accessibility
   - transcriptomics
-
 abstract: >-
-  scMultiPreDICT is a computational framework for predicting gene expression
-  from single-cell multiome (joint RNA-seq and ATAC-seq) data. The framework
-  systematically evaluates multiple feature modalities (combined RNA+ATAC,
-  RNA-only, ATAC-only), metacell construction approaches (PCA+LSI, WNN,
-  scVI+PeakVI, MultiVI), and machine learning models (linear regression,
-  regularized regression, random forest, neural networks) to identify optimal
-  strategies for gene expression prediction from chromatin accessibility and
-  transcriptomic features.
-
-# preferred-citation:
-#   type: article
-#   authors:
-#     - family-names: "LASTNAME"
-#       given-names: "FIRSTNAME"
-#       orcid: "https://orcid.org/0000-0000-0000-0000"
-#   title: "Predicting Gene Expression from Single-Cell Multiome Data: A Systematic Comparison of Feature Modalities and Machine Learning Approaches"
-#   journal: "JOURNAL_NAME"
-#   year: 2025
-#   volume: X
-#   issue: X
-#   start: XXX
-#   end: XXX
-#   doi: "10.xxxx/xxxxxxx"
+  scMultiPreDICT predicts gene expression from paired single-cell RNA-seq and
+  ATAC-seq data using RNA-only, ATAC-only and combined feature sets. It
+  supports target-specific feature construction, separate RNA and ATAC
+  metacell smoothing, and linear, tree-based and native PyTorch neural-network
+  models for evaluating relative predictive information across modalities.

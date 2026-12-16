@@ -1,0 +1,99 @@
+#!/bin/bash
+# ============================================================================
+# SHAP Gene Replot Runner - ATAC-only
+# ============================================================================
+# Submitted by atac_only/submit_shap.sh --plot-only as a Slurm array.
+#
+# Required environment variables:
+#   CONFIG_PATH
+#   PIPELINE_DIR
+#   CONDA_ENV_NAME
+#   GENE_LIST_FILE
+#   GENE_SET
+#   BACKEND
+# ============================================================================
+
+set -euo pipefail
+
+for var in CONFIG_PATH PIPELINE_DIR CONDA_ENV_NAME GENE_LIST_FILE GENE_SET BACKEND; do
+    if [ -z "${!var:-}" ]; then
+        echo "ERROR: Required environment variable $var is not set."
+        exit 1
+    fi
+done
+
+CONDA_FOUND=false
+for conda_init in "$HOME/miniconda3/etc/profile.d/conda.sh" \
+                  "$HOME/anaconda3/etc/profile.d/conda.sh" \
+                  "$HOME/miniforge3/etc/profile.d/conda.sh" \
+                  "$HOME/mambaforge/etc/profile.d/conda.sh"; do
+    if [ -f "$conda_init" ]; then
+        source "$conda_init"
+        CONDA_FOUND=true
+        break
+    fi
+done
+
+if ! $CONDA_FOUND; then
+    echo "ERROR: Cannot find conda initialization script"
+    exit 1
+fi
+
+conda activate "$CONDA_ENV_NAME"
+
+export R_LIBS="$CONDA_PREFIX/lib/R/library"
+export R_LIBS_USER="$CONDA_PREFIX/lib/R/library"
+export R_LIBS_SITE=""
+export SCMULTIPREDICT_CONFIG="$CONFIG_PATH"
+
+GENE_NAME="$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$GENE_LIST_FILE")"
+if [ -z "$GENE_NAME" ]; then
+    echo "ERROR: No gene found for array task ${SLURM_ARRAY_TASK_ID}"
+    exit 1
+fi
+
+cd "$PIPELINE_DIR"
+
+echo "============================================"
+echo "scMultiPreDICT - SHAP Gene Replot Job"
+echo "============================================"
+echo "Job ID:        ${SLURM_JOB_ID:-local}"
+echo "Array Task:    ${SLURM_ARRAY_TASK_ID:-local}"
+echo "Config:        ${CONFIG_PATH}"
+echo "Gene Set:      ${GENE_SET}"
+echo "Gene:          ${GENE_NAME}"
+echo "Backend:       ${BACKEND}"
+echo "Feature arm:   ${SHAP_FEATURE_ARM:-default}"
+echo "Conda Env:     ${CONDA_DEFAULT_ENV:-$CONDA_ENV_NAME}"
+echo "CPUs:          ${SLURM_CPUS_PER_TASK:-N/A}"
+echo "Start Time:    $(date)"
+echo "============================================"
+
+cmd=(
+    Rscript
+    R/09_replot_shap_gene_results.R
+    --config "$CONFIG_PATH"
+    --gene "$GENE_NAME"
+    --gene-set "$GENE_SET"
+    --backend "$BACKEND"
+)
+
+if [ -n "${SHAP_FEATURE_ARM:-}" ]; then
+    cmd+=(--feature-arm "$SHAP_FEATURE_ARM")
+fi
+if [ -n "${SHAP_TOP_N:-}" ]; then
+    cmd+=(--top-n "$SHAP_TOP_N")
+fi
+
+echo "Running: ${cmd[*]}"
+"${cmd[@]}"
+
+EXIT_CODE=$?
+
+echo ""
+echo "============================================"
+echo "SHAP replot job completed at $(date)"
+echo "Exit code: $EXIT_CODE"
+echo "============================================"
+
+exit $EXIT_CODE

@@ -1,0 +1,4 @@
+# Compatibility entry point for the current native PyTorch model scripts.
+# For the frozen TensorFlow/Keras manuscript path, install
+# requirements-tensorflow-legacy.txt instead.
+-r requirements-pytorch.txt

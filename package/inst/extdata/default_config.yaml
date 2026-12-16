@@ -1,0 +1,48 @@
+# scMultiPreDICT default settings: the values used in the manuscript.
+# A sample's own config file only needs the settings that differ.
+
+split:
+  train: 0.70
+  validation: 0.20
+  test: 0.10
+  seed: 42
+
+targets:
+  n_variable_genes: 3000       # candidate HVGs (Seurat FindVariableFeatures), most variable first
+  n_hvg: 1000                  # targets: the first n_hvg candidates that pass the peak rule
+  min_peaks: 1                 # variable ATAC peaks needed near the TSS
+  peak_window_kb: 25           # distance from the TSS for the peak rule
+  peak_quantile_cutoff: "q5"   # variable peaks (Signac FindTopFeatures)
+
+metacells:
+  k: 20                        # neighbors per metacell, found within each split
+  pca_dims: 30
+  lsi_dims: 30
+  n_variable_features: 3000    # genes used for the PCA
+  bin_quantile_cutoff: "q5"    # bins used for the bin LSI (Signac FindTopFeatures on training cells)
+  seed: 2025
+
+features:
+  n_variable_genes: 3000       # candidate HVGs on training cells; RNA predictors are the first n_hvg_predictors
+  n_hvg_predictors: 1000       # RNA predictors (target gene excluded)
+  gene_window_kb: 250          # peaks or bins within this distance of the TSS
+  peak_quantile_cutoff: "q5"   # variable peaks used as predictors (Signac FindTopFeatures on training cells)
+  min_atac_features: 1         # genes with fewer peaks or bins in their window are left out of ATAC feature sets
+  bin_size_bp: 500
+  seed: 123
+
+models:
+  use: [ols, ridge, lasso, elastic_net, random_forest, xgboost]   # the paper's results need all six, in this order
+  glmnet_lambda: lambda.min    # lambda used for predictions (cv.glmnet)
+  glmnet_folds: 10
+  rf_trees: 100
+  rf_threads: 1                # ranger threads per gene
+  xgb_threads: 1               # xgboost threads per gene
+  xgb_max_rounds: 500
+  xgb_eta: 0.05
+  xgb_max_depth: 6
+  xgb_subsample: 0.8
+  xgb_colsample: 0.8
+  xgb_min_child_weight: 1
+  xgb_early_stopping: 20
+  seed: 123

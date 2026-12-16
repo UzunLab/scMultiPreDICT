@@ -1,0 +1,3 @@
+population,genome,object,targets,fragments
+PBMC_10K_D1_Bcell,hg38,/path/to/zenodo/processed_objects/PBMC_10K_D1_Bcell_seurat_obj_with_splits.rds,,/path/to/10k_PBMC_Multiome_nextgem_Chromium_X_atac_fragments.tsv.gz
+E7.5_rep2_Mesenchyme,mm10,/path/to/zenodo/processed_objects/E7.5_rep2_Mesenchyme_seurat_obj_with_splits.rds,,/path/to/E7.5_rep2_fragments.sorted.tsv.gz

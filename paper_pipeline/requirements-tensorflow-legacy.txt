@@ -1,0 +1,8 @@
+# Legacy TensorFlow/Keras neural-network and SHAP path
+# Used by paper_pipeline/*/R/06_neural_network.R and its TensorFlow SHAP workflow.
+tensorflow==2.19.0
+keras==3.12.0
+numpy==2.3.4
+pandas==2.3.3
+scipy==1.16.3
+shap>=0.42.0
