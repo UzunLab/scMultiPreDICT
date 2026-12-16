@@ -1,0 +1,2 @@
+sample,genome,matrix_dir,fragments,labels,cell_types,qc
+PBMC_10K_D1,hg38,/path/to/PBMC/filtered_feature_bc_matrix,/path/to/PBMC/atac_fragments.tsv.gz,/path/to/PBMC_celltype_labels.tsv,T_cells;Monocyte;NK_cell;B_cell,/path/to/qc_pbmc.yaml

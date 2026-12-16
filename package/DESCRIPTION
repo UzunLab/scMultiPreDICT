@@ -1,0 +1,42 @@
+Package: scMultiPreDICT
+Title: Gene Expression Prediction from Single-Cell Multiome Data
+Version: 1.0.0
+Authors@R: person("Ewura-Esi", "Manful", email = "evm5863@psu.edu", role = c("aut", "cre"),
+    comment = c(affiliation = "Pennsylvania State University"))
+Description: Predicts the expression of each target gene in paired single-cell
+    RNA and ATAC data (10x Multiome) from RNA features, chromatin accessibility
+    (called peaks or genomic bins) or both, using one regression model per gene.
+    Covers quality control, data splitting, target-gene selection, metacell
+    smoothing, feature extraction, model training and evaluation.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Depends:
+    R (>= 4.3)
+Imports:
+    GenomeInfoDb,
+    GenomicRanges,
+    glmnet,
+    IRanges,
+    irlba,
+    Matrix,
+    methods,
+    parallel,
+    RANN,
+    ranger,
+    S4Vectors,
+    Seurat,
+    SeuratObject,
+    Signac,
+    stats,
+    utils,
+    xgboost (>= 3.0.0),
+    yaml
+Suggests:
+    knitr,
+    rmarkdown,
+    Rsamtools,
+    testthat (>= 3.0.0)
+VignetteBuilder: knitr
+Config/testthat/edition: 3

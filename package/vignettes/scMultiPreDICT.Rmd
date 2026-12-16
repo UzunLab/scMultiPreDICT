@@ -1,0 +1,231 @@
+---
+title: "Getting started with scMultiPreDICT"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with scMultiPreDICT}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+scMultiPreDICT predicts the expression of each target gene in paired single-cell
+RNA and ATAC data (10x Multiome). Each gene gets its own regression models,
+trained on one of three feature sets:
+
+- **RNA-only**: the expression of other highly variable genes;
+- **ATAC-only**: chromatin accessibility (called peaks or genomic bins) within
+  250 kb of the gene's transcription start site (TSS);
+- **RNA + ATAC**: both.
+
+The package fits ordinary least squares (OLS), Ridge, Lasso, Elastic Net,
+Random Forest and XGBoost. They are trained on smoothed expression (metacells)
+of the training cells and scored on held-out validation and test cells. The
+paper's MLP and ResNet run as Python scripts on files the package exports
+(see [MLP and ResNet](#mlp-and-resnet-python)).
+
+This vignette runs the whole workflow on a small simulated data set, then shows
+the steps one at a time and how to start from your own 10x data.
+
+```{r setup}
+library(scMultiPreDICT)
+```
+
+## Example data
+
+`simulate_multiome()` builds a toy Seurat object with RNA and ATAC counts, a gene
+annotation and a training/validation/test split. Each gene has a peak at its TSS
+whose accessibility follows the gene's expression, and a second peak 40 kb
+downstream that is noise.
+
+```{r data}
+obj <- simulate_multiome(n_genes = 200, n_cells = 300)
+obj
+table(obj$data_split)
+```
+
+With real data, the split comes from `split_cells()`: 70% training, 20%
+validation and 10% test cells by default.
+
+## Settings
+
+All settings are in one list, read by `scmp_config()`. Its defaults are the
+values used in the paper (for example 20 neighbors per metacell and 1,000 RNA
+predictors per gene). To change some of them for a sample, write only those in
+a YAML file and pass its path: `scmp_config("my_sample.yaml")`.
+
+The toy data set has 200 genes and 300 cells, so the vignette lowers the
+numbers of genes, neighbors and trees:
+
+```{r config}
+cfg <- scmp_config()
+cfg$targets$n_variable_genes <- 50
+cfg$targets$n_hvg <- 10
+cfg$metacells$n_variable_features <- 100
+cfg$metacells$pca_dims <- 10
+cfg$metacells$lsi_dims <- 10
+cfg$metacells$k <- 5
+cfg$features$n_variable_genes <- 50
+cfg$features$n_hvg_predictors <- 20
+cfg$models$rf_trees <- 50
+cfg$models$xgb_max_rounds <- 50
+```
+
+## Target genes
+
+`select_targets()` takes the highly variable genes of the training cells, most
+variable first, and keeps those with at least one variable ATAC peak within
+25 kb of their TSS.
+
+```{r targets}
+sel <- select_targets(obj, cfg)
+sel$targets
+head(sel$details)
+```
+
+## Running the workflow
+
+`run_scmultipredict()` builds the metacells, chooses each gene's predictors,
+fits the six models and scores them, for every target gene and feature set. Set
+`n_cores` to fit several genes at once.
+
+```{r run}
+res <- run_scmultipredict(obj, sel$targets[1:5], config = cfg)
+head(res$metrics)
+```
+
+`res$metrics` has one row per gene, feature set, model and split (`train`,
+`validation`, `test`) with the Spearman correlation, R² and RMSE between the
+observed and predicted expression. The median test Spearman correlation of each
+model and feature set:
+
+```{r summary}
+test <- res$metrics[res$metrics$split == "test", ]
+aggregate(spearman ~ feature_set + model, data = test, FUN = median)
+```
+
+`write_results()` saves the metrics, the predictors of each gene and the
+settings used:
+
+```{r save}
+out <- file.path(tempdir(), "scmp_example")
+write_results(res, out)
+list.files(out)
+```
+
+## Step by step
+
+`run_scmultipredict()` calls five functions in turn. They can also be used
+directly, for example to look at one gene's predictors.
+
+`build_metacells()` smooths each cell's RNA and ATAC counts with its `k`
+nearest neighbors. Neighbors are found within the cell's own split, so test
+cells never share information with training cells.
+
+```{r metacells}
+mc <- build_metacells(obj, cfg)
+```
+
+`prepare_features()` chooses the predictors of a feature set: the RNA
+predictors (shared by all genes, with each gene left out of its own) and the
+peaks near each gene.
+
+```{r plan}
+plan <- prepare_features(obj, mc, sel$targets[1:5], "rna_atac", cfg)
+gene <- plan$targets[1]
+plan$atac_features[[gene]]
+```
+
+`gene_features()` returns that gene's predictors and smoothed expression for
+each split; `fit_models()` trains the models on the training cells;
+`predict_models()` and `evaluate()` score them.
+
+```{r one-gene}
+data <- gene_features(plan, mc, gene)
+dim(data$train$X)
+fit <- fit_models(data, cfg)
+evaluate(data$test$y, predict_models(fit, data$test$X))
+```
+
+To use genomic bins instead of peaks, count them with `count_bins()` and pass
+the matrix as `bins` to `build_metacells()` or `run_scmultipredict()`.
+
+## MLP and ResNet (Python)
+
+The paper also uses two neural networks, a multilayer perceptron (MLP) and a
+residual network (ResNet). They are written in PyTorch and are not yet part of
+the package: they run as Python scripts, in the `paper_pipeline/combined/python/` folder of the
+scMultiPreDICT repository, on files written by `export_for_python()`.
+
+`export_for_python()` writes one folder per gene with `train.csv`, `val.csv` and
+`test.csv` (columns `cell_id`, `y`, then the predictors) and
+`feature_metadata.csv`. Export each feature set to its own folder:
+
+```{r export}
+py_in <- file.path(tempdir(), "python_input")
+for (fs in c("rna", "atac", "rna_atac")) {
+  plan_fs <- prepare_features(obj, mc, sel$targets[1:5], fs, cfg)
+  export_for_python(plan_fs, mc, file.path(py_in, fs))
+}
+list.files(file.path(py_in, "rna_atac", gene))
+```
+
+Then run each model on each folder, in a Python environment with PyTorch,
+pandas, NumPy and SciPy. The same two scripts serve all three feature sets, and
+their defaults are the paper's settings:
+
+```{bash, eval = FALSE}
+for fs in rna atac rna_atac; do
+  python paper_pipeline/combined/python/mlp_model.py \
+      --input-dir python_input/$fs --output-dir results/MLP/$fs --sample-name my_sample
+  python paper_pipeline/combined/python/resnet_model.py \
+      --input-dir python_input/$fs --output-dir results/ResNet/$fs --sample-name my_sample
+done
+```
+
+Each output folder gets `all_genes_combined_metrics.csv` (Spearman and Pearson
+correlations, R² and RMSE per gene and split: `Train`, `Val`, `Test`) and one
+folder per gene with its predictions. The scripts train on a GPU when there is
+one, otherwise on the CPU.
+
+## Starting from your own data
+
+A 10x Multiome sample goes through the steps below. They need the sample's
+fragment file, a gene annotation and, for peak calling, MACS2; they are not run
+here. The QC thresholds are examples: choose them from each sample's metric
+distributions.
+
+```{r real-data, eval = FALSE}
+library(EnsDb.Hsapiens.v86)
+annotation <- Signac::GetGRangesFromEnsDb(EnsDb.Hsapiens.v86)
+GenomeInfoDb::seqlevelsStyle(annotation) <- "UCSC"
+genome <- BSgenome.Hsapiens.UCSC.hg38::BSgenome.Hsapiens.UCSC.hg38
+
+# Read the sample and keep the cells that pass QC
+sample <- read_multiome("filtered_feature_bc_matrix", "atac_fragments.tsv.gz", annotation, genome)
+sample <- run_qc(sample, min_features_rna = 200, max_percent_mt = 20,
+                 min_count_atac = 1000, max_nucleosome_signal = 2, min_tss_enrichment = 1)
+
+# Peaks of the sample (all cells, plus each cell type with at least 100 cells)
+peaks <- call_peaks(sample, groups = sample$cell_type, genome = "hg38")
+
+# One cell population: a cell type here, or the whole tissue (all cells)
+cd4 <- colnames(sample)[sample$cell_type == "CD4 T"]
+pop <- build_population(sample, peaks, cells = cd4)
+pop$data_split <- split_cells(colnames(pop))$data_split
+
+# Targets and predictions with the paper's settings
+targets <- select_targets(pop)$targets
+res <- run_scmultipredict(pop, targets, n_cores = 8)
+write_results(res, "results/CD4_T")
+
+# The same with 500-bp genomic bins instead of peaks
+bins <- count_bins(pop, genome)
+res_bins <- run_scmultipredict(pop, targets, feature_sets = c("atac", "rna_atac"), bins = bins, n_cores = 8)
+```
+
+A cell type and its whole tissue should share the same split, so that a test
+cell is a test cell in both: pass the tissue's split to
+`split_cells(..., inherit_from = )`.

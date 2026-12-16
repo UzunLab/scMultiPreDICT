@@ -1,0 +1,11 @@
+# QC thresholds of one sample (argument names of run_qc()); cells must lie strictly inside each threshold.
+# These are the paper's values for PBMC D1. Leave a threshold out to skip it.
+min_features_rna: 500
+max_features_rna: 3200
+min_count_rna: 500
+max_count_rna: 9000
+max_percent_mt: 15
+min_count_atac: 4000
+max_count_atac: 90000
+max_nucleosome_signal: 1.2
+min_tss_enrichment: 4

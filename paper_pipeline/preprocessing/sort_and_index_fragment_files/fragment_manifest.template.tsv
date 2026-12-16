@@ -1,0 +1,2 @@
+sample_name	input_fragments	output_fragments	output_index
+SAMPLE_NAME	/path/to/input_fragments.tsv.gz	/path/to/output_fragments.tsv.gz	/path/to/output_fragments.tsv.gz.tbi

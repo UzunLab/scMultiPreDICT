@@ -1,0 +1,398 @@
+#!/bin/bash
+# ============================================================================
+# Multi-Dataset Pipeline Submission - RNA-only
+# ============================================================================
+#
+# Submits the scMultiPreDICT RNA-only pipeline for MULTIPLE datasets.
+#   - Within each dataset: steps run SERIALLY (SLURM dependency chains)
+#   - Across datasets: pipelines run in PARALLEL (independent jobs)
+#
+# Setup:
+#   1. Copy submit_settings.template.sh → submit_settings.sh, edit for cluster
+#      (including CONFIGS_DIR — the external directory for per-dataset configs)
+#      OR keep the settings file elsewhere and pass --settings /path/to/file.sh
+#   2. Create per-dataset configs outside the repo:
+#        mkdir -p CONFIGS_DIR/MY_DATASET
+#        cp R/config_template.R CONFIGS_DIR/MY_DATASET/config.R
+#   3. Run: ./submit_datasets.sh
+#
+# Usage:
+#   ./submit_datasets.sh                      # Submit ALL datasets in datasets/
+#   ./submit_datasets.sh --dry-run            # Preview without submitting
+#   ./submit_datasets.sh --datasets d1,d2     # Submit only specified datasets
+#   ./submit_datasets.sh --start-step 2       # Start from step 2
+#   ./submit_datasets.sh --stop-step 3        # Stop after step 3
+#   ./submit_datasets.sh --new-models resnet  # Also submit PyTorch export + ResNet
+#   ./submit_datasets.sh --new-models resnet --use-existing-export
+#   ./submit_datasets.sh --settings /path/to/rna_submit_settings.sh
+#   ./submit_datasets.sh --help               # Show full usage
+#
+# Pipeline Steps (serial within each dataset):
+#   1: Metacell Creation (PCA-based kNN smoothing)
+#   2: Feature Extraction (HVG expression features)
+#   3: Linear + Random Forest Model Training
+#   4: Neural Network Training
+#
+# ============================================================================
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PIPELINE_DIR="$SCRIPT_DIR"
+DEFAULT_SETTINGS_FILE="${PIPELINE_DIR}/submit_settings.sh"
+SETTINGS_FILE="${SCMULTIPREDICT_SETTINGS:-$DEFAULT_SETTINGS_FILE}"
+
+# ─── Pipeline step definitions ───────────────────────────────────────────────
+NUM_STEPS=4
+declare -A STEP_NAMES=(
+    [1]="metacell"
+    [2]="feature_extract"
+    [3]="linear_models"
+    [4]="neural_network"
+)
+declare -A STEP_DESCRIPTIONS=(
+    [1]="Metacell Creation (PCA + kNN smoothing)"
+    [2]="Feature Extraction"
+    [3]="Linear + Random Forest Models"
+    [4]="Neural Network Training"
+)
+
+# Map step resources from settings
+get_step_cpus()  { eval echo "\${STEP_${1}_CPUS}"; }
+get_step_mem()   { eval echo "\${STEP_${1}_MEM}"; }
+get_step_time()  { eval echo "\${STEP_${1}_TIME}"; }
+
+# ─── Parse arguments ─────────────────────────────────────────────────────────
+DRY_RUN=false
+SPECIFIC_DATASETS=""
+START_STEP=1
+STOP_STEP=$NUM_STEPS
+NEW_MODELS="${SCMULTIPREDICT_NEW_MODELS:-none}"
+NEW_MODEL_GENE_SET="${SCMULTIPREDICT_NEW_MODEL_GENE_SET:-}"
+USE_EXISTING_EXPORT="${SCMULTIPREDICT_USE_EXISTING_EXPORT:-false}"
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --dry-run)
+            DRY_RUN=true; shift ;;
+        --datasets)
+            SPECIFIC_DATASETS="$2"; shift 2 ;;
+        --start-step)
+            START_STEP="$2"; shift 2 ;;
+        --stop-step)
+            STOP_STEP="$2"; shift 2 ;;
+        --settings)
+            SETTINGS_FILE="$2"; shift 2 ;;
+        --new-models)
+            NEW_MODELS="$2"; shift 2 ;;
+        --new-model-gene-set)
+            NEW_MODEL_GENE_SET="$2"; shift 2 ;;
+        --use-existing-export)
+            USE_EXISTING_EXPORT=true; shift ;;
+        --help|-h)
+            cat << 'EOF'
+Multi-Dataset Pipeline Submission - RNA-only
+
+Usage: ./submit_datasets.sh [OPTIONS]
+
+Options:
+  --dry-run             Preview jobs without submitting to SLURM
+  --datasets d1,d2      Submit only named datasets (comma-separated)
+  --start-step N        Start pipeline from step N (default: 1)
+  --stop-step N         Stop pipeline after step N (default: 4)
+  --new-models LIST     Opt-in extra models after features: none, all,
+                        xgboost, export, mlp, resnet
+  --new-model-gene-set SET
+                        Override target set: both or a label such as Cancer_targets
+  --use-existing-export
+                        Reuse an existing PyTorch export for MLP/ResNet
+  --settings PATH       Use a submit_settings.sh outside the repo
+  --help, -h            Show this help message
+
+Steps:
+  1  Metacell Creation      PCA-based kNN smoothing
+  2  Feature Extraction     HVG expression features per target gene
+  3  Linear Models          Ridge, Lasso, Elastic Net, Random Forest
+  4  Neural Network         Feed-forward NN with grid search
+
+Examples:
+  # Submit all datasets, all steps
+  ./submit_datasets.sh
+
+  # Dry run to preview job chain
+  ./submit_datasets.sh --dry-run
+
+  # Use an external settings file
+  ./submit_datasets.sh --settings /path/to/rna_submit_settings.sh
+
+  # Submit only E7.5_rep1 and T_Cells starting from step 2
+  ./submit_datasets.sh --datasets E7.5_rep1,T_Cells --start-step 2
+
+  # Run only model training steps (3-4) for all datasets
+  ./submit_datasets.sh --start-step 3 --stop-step 4
+
+  # Run through feature extraction, then submit ResNet
+  ./submit_datasets.sh --datasets E7.5_rep1 --stop-step 2 --new-models resnet
+
+  # Submit XGBoost + ResNet for existing feature outputs
+  ./submit_datasets.sh --datasets E7.5_rep1 --start-step 3 --stop-step 3 --new-models xgboost,resnet
+
+  # Submit ResNet using an export that was already created earlier
+  ./submit_datasets.sh --datasets E7.5_rep1 --start-step 3 --stop-step 3 --new-models resnet --use-existing-export
+EOF
+            exit 0 ;;
+        *)
+            echo "Unknown option: $1 (use --help for usage)"; exit 1 ;;
+    esac
+done
+
+# ─── Load cluster settings ──────────────────────────────────────────────────
+if [ ! -f "$SETTINGS_FILE" ]; then
+    echo "ERROR: Settings file not found: $SETTINGS_FILE"
+    echo ""
+    echo "Default location: $DEFAULT_SETTINGS_FILE"
+    echo "You can either:"
+    echo "  1. Copy submit_settings.template.sh to ${DEFAULT_SETTINGS_FILE}"
+    echo "  2. Pass --settings /path/to/submit_settings.sh"
+    echo "  3. Export SCMULTIPREDICT_SETTINGS=/path/to/submit_settings.sh"
+    exit 1
+fi
+source "$SETTINGS_FILE"
+
+# ─── Discover dataset configs ────────────────────────────────────────────────
+if [ -z "${CONFIGS_DIR:-}" ]; then
+    echo "ERROR: CONFIGS_DIR is not set in settings file: $SETTINGS_FILE"
+    echo ""
+    echo "Add to the settings file:"
+    echo "  CONFIGS_DIR=/path/to/your/configs/rna_only"
+    echo ""
+    echo "Expected layout:"
+    echo "  CONFIGS_DIR/SAMPLE_NAME/config.R"
+    exit 1
+fi
+
+if [ ! -d "$CONFIGS_DIR" ]; then
+    echo "ERROR: Configs directory not found: $CONFIGS_DIR"
+    echo ""
+    echo "Create it and add a config for each dataset:"
+    echo "  mkdir -p ${CONFIGS_DIR}/MY_DATASET"
+    echo "  cp R/config_template.R ${CONFIGS_DIR}/MY_DATASET/config.R"
+    exit 1
+fi
+
+CONFIG_FILES=()
+if [ -n "$SPECIFIC_DATASETS" ]; then
+    IFS=',' read -ra DATASET_LIST <<< "$SPECIFIC_DATASETS"
+    for ds in "${DATASET_LIST[@]}"; do
+        cfg="${CONFIGS_DIR}/${ds}/config.R"
+        if [ ! -f "$cfg" ]; then
+            echo "ERROR: Config not found for dataset '${ds}': ${cfg}"
+            exit 1
+        fi
+        CONFIG_FILES+=("$cfg")
+    done
+else
+    shopt -s nullglob
+    CONFIG_FILES=(${CONFIGS_DIR}/*/config.R)
+    shopt -u nullglob
+    if [ ${#CONFIG_FILES[@]} -eq 0 ]; then
+        echo "ERROR: No config.R files found under $CONFIGS_DIR/*/config.R"
+        echo ""
+        echo "Create dataset configs:"
+        echo "  mkdir -p ${CONFIGS_DIR}/MY_DATASET"
+        echo "  cp R/config_template.R ${CONFIGS_DIR}/MY_DATASET/config.R"
+        exit 1
+    fi
+fi
+
+# ─── Build active step list ──────────────────────────────────────────────────
+ACTIVE_STEPS=()
+for ((s=START_STEP; s<=STOP_STEP; s++)); do
+    if [ "$s" -ge 1 ] && [ "$s" -le "$NUM_STEPS" ]; then
+        ACTIVE_STEPS+=("$s")
+    fi
+done
+
+if [ ${#ACTIVE_STEPS[@]} -eq 0 ]; then
+    echo "ERROR: No valid steps in range $START_STEP-$STOP_STEP"
+    exit 1
+fi
+
+NEW_MODELS="$(echo "$NEW_MODELS" | tr '[:upper:]' '[:lower:]' | xargs)"
+NEW_MODEL_GENE_SET="$(echo "$NEW_MODEL_GENE_SET" | xargs)"
+USE_EXISTING_EXPORT="$(echo "$USE_EXISTING_EXPORT" | tr '[:upper:]' '[:lower:]' | xargs)"
+FEATURE_STEP=2
+NEW_MODELS_SCRIPT="$(cd "${PIPELINE_DIR}/.." && pwd)/submit_new_models.sh"
+if [ "$NEW_MODELS" != "none" ] && [ ! -x "$NEW_MODELS_SCRIPT" ]; then
+    echo "ERROR: new-model submission script is not executable: $NEW_MODELS_SCRIPT"
+    echo "Run: chmod +x $NEW_MODELS_SCRIPT"
+    exit 1
+fi
+
+# ─── Print submission plan ───────────────────────────────────────────────────
+echo ""
+echo "╔══════════════════════════════════════════════════════════════╗"
+echo "║       scMultiPreDICT - Multi-Dataset Submission             ║"
+echo "║                   RNA-only Pipeline                         ║"
+echo "╚══════════════════════════════════════════════════════════════╝"
+echo ""
+echo "  Pipeline dir:  $PIPELINE_DIR"
+echo "  Settings:      $SETTINGS_FILE"
+echo "  Partition:     $PARTITION"
+echo "  Conda env:     $CONDA_ENV_R"
+echo "  Log dir:       $LOG_BASE_DIR"
+echo "  New models:    $NEW_MODELS"
+if [ "$NEW_MODELS" != "none" ]; then
+echo "  Existing export: $USE_EXISTING_EXPORT"
+fi
+if [ -n "$NEW_MODEL_GENE_SET" ]; then
+echo "  New gene set:  $NEW_MODEL_GENE_SET"
+fi
+if $DRY_RUN; then
+echo "  Mode:          DRY RUN (no jobs submitted)"
+else
+echo "  Mode:          LIVE SUBMISSION"
+fi
+echo ""
+echo "  Datasets (${#CONFIG_FILES[@]}):"
+for cfg in "${CONFIG_FILES[@]}"; do
+    echo "    - $(basename "$(dirname "$cfg")")"
+done
+echo ""
+echo "  Steps (${#ACTIVE_STEPS[@]}):"
+for s in "${ACTIVE_STEPS[@]}"; do
+    printf "    %d. %-35s [%s CPUs, %s RAM, %s]\n" \
+        "$s" "${STEP_DESCRIPTIONS[$s]}" "$(get_step_cpus $s)" "$(get_step_mem $s)" "$(get_step_time $s)"
+done
+echo ""
+
+if $DRY_RUN; then
+    echo "─── DRY RUN: Showing commands that would be submitted ───"
+    echo ""
+fi
+
+# ─── Submit job chains ───────────────────────────────────────────────────────
+TOTAL_JOBS=0
+declare -A ALL_JOB_CHAINS
+
+for cfg in "${CONFIG_FILES[@]}"; do
+    dataset_name=$(basename "$(dirname "$cfg")")
+    config_path=$(realpath "$cfg")
+
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo "  Dataset: $dataset_name"
+    echo "  Config:  $config_path"
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+    # Create log directory
+    dataset_log_dir="${LOG_BASE_DIR}/${dataset_name}"
+    mkdir -p "$dataset_log_dir"
+
+    prev_job_id=""
+    feature_job_id=""
+    job_chain=""
+
+    for step_num in "${ACTIVE_STEPS[@]}"; do
+        step_name="${STEP_NAMES[$step_num]}"
+        job_name="${step_name}_${dataset_name}"
+        cpus=$(get_step_cpus $step_num)
+        mem=$(get_step_mem $step_num)
+        time_limit=$(get_step_time $step_num)
+
+        # Build sbatch command
+        sbatch_args=(
+            --job-name="$job_name"
+            -p "$PARTITION"
+            -N 1
+            --ntasks-per-node=1
+            -c "$cpus"
+            --mem="$mem"
+            --time="$time_limit"
+            --output="${dataset_log_dir}/${step_name}_%j.log"
+            --error="${dataset_log_dir}/${step_name}_%j.err"
+            --export="ALL,CONFIG_PATH=${config_path},STEP_NUM=${step_num},PIPELINE_DIR=${PIPELINE_DIR},CONDA_ENV_NAME=${CONDA_ENV_R}"
+        )
+
+        # Add dependency on previous step (serial within dataset)
+        if [ -n "$prev_job_id" ]; then
+            sbatch_args+=(--dependency="afterok:${prev_job_id}")
+        fi
+
+        sbatch_args+=("${PIPELINE_DIR}/slurm/run_step.sbatch")
+
+        if $DRY_RUN; then
+            echo "    [DRY RUN] sbatch ${sbatch_args[*]}"
+            prev_job_id="DRY_${step_num}"
+        else
+            job_output=$(sbatch "${sbatch_args[@]}" 2>&1)
+            if [ $? -ne 0 ]; then
+                echo "    ERROR submitting step $step_num: $job_output"
+                echo "    Aborting chain for dataset: $dataset_name"
+                break
+            fi
+            prev_job_id=$(echo "$job_output" | grep -oP '\d+$')
+            echo "    Step $step_num (${step_name}): Job ${prev_job_id}  [${cpus} CPUs, ${mem}, ${time_limit}]"
+            TOTAL_JOBS=$((TOTAL_JOBS + 1))
+        fi
+
+        job_chain="${job_chain:+$job_chain → }${prev_job_id}"
+        if [ "$step_num" -eq "$FEATURE_STEP" ]; then
+            feature_job_id="$prev_job_id"
+        fi
+    done
+
+    if [ "$NEW_MODELS" != "none" ]; then
+        new_model_args=(
+            --arm rna_only
+            --datasets "$dataset_name"
+            --models "$NEW_MODELS"
+            --settings "$SETTINGS_FILE"
+        )
+        if [ -n "$feature_job_id" ]; then
+            new_model_args+=(--after "$feature_job_id")
+        fi
+        if [ -n "$NEW_MODEL_GENE_SET" ]; then
+            new_model_args+=(--gene-set "$NEW_MODEL_GENE_SET")
+        fi
+        if $USE_EXISTING_EXPORT; then
+            new_model_args+=(--use-existing-export)
+        fi
+        if $DRY_RUN; then
+            new_model_args+=(--dry-run)
+        fi
+
+        echo "    New models: $NEW_MODELS"
+        "$NEW_MODELS_SCRIPT" "${new_model_args[@]}"
+        job_chain="${job_chain:+$job_chain → }new_models($NEW_MODELS)"
+    fi
+
+    echo "    Chain: $job_chain"
+    echo ""
+    ALL_JOB_CHAINS[$dataset_name]="$job_chain"
+done
+
+# ─── Print summary ───────────────────────────────────────────────────────────
+echo "╔══════════════════════════════════════════════════════════════╗"
+echo "║                   SUBMISSION SUMMARY                        ║"
+echo "╚══════════════════════════════════════════════════════════════╝"
+echo ""
+
+if $DRY_RUN; then
+    echo "  DRY RUN complete. No jobs were submitted."
+    echo "  Remove --dry-run to submit for real."
+else
+    echo "  Total jobs submitted: $TOTAL_JOBS"
+    echo "  Datasets: ${#CONFIG_FILES[@]} (running in PARALLEL)"
+    echo "  Steps per dataset: ${#ACTIVE_STEPS[@]} (running SERIALLY)"
+    echo ""
+    echo "  Job chains:"
+    for dataset_name in "${!ALL_JOB_CHAINS[@]}"; do
+        echo "    $dataset_name: ${ALL_JOB_CHAINS[$dataset_name]}"
+    done
+fi
+
+echo ""
+echo "  Monitor:  squeue -u $USER"
+echo "  Cancel:   scancel <job_id>   (cancels downstream dependent jobs too)"
+echo "  Logs:     $LOG_BASE_DIR/<dataset>/"
+echo ""

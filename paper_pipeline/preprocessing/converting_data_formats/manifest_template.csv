@@ -1,0 +1,2 @@
+sample_name,h5,fragments,fragments_index,outdir
+example_sample,/path/to/filtered_feature_bc_matrix.h5,/path/to/atac_fragments.tsv.gz,/path/to/atac_fragments.tsv.gz.tbi,/path/to/output_directory
