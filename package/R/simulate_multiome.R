@@ -47,9 +47,9 @@ simulate_multiome <- function(n_genes = 200, n_cells = 300, n_programs = 3, seed
 
   obj <- SeuratObject::CreateSeuratObject(Matrix::Matrix(rna, sparse = TRUE), assay = "RNA")
   obj[["ATAC"]] <- Signac::CreateChromatinAssay(Matrix::Matrix(atac, sparse = TRUE), sep = c("-", "-"))
-  # Gene annotation: a 5-kb gene body from each TSS
+  # Gene annotation: a 5-kb gene body from each TSS, one transcript per gene (Signac requires tx_id)
   Signac::Annotation(obj[["ATAC"]]) <- GenomicRanges::GRanges(
-    "chr1", IRanges::IRanges(tss, width = 5000), strand = "+", gene_name = genes)
+    "chr1", IRanges::IRanges(tss, width = 5000), strand = "+", gene_name = genes, tx_id = genes)
   obj$data_split <- split_cells(cells, config)$data_split
   obj
 }

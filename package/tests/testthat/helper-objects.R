@@ -24,7 +24,8 @@ make_test_object <- function(n_genes = 200, n_cells = 300, seed = 1, scramble_te
   obj[["ATAC"]] <- Signac::CreateChromatinAssay(Matrix::Matrix(atac, sparse = TRUE), sep = c("-", "-"))
   annotated <- seq_len(n_genes) %% 10 != 0
   Signac::Annotation(obj[["ATAC"]]) <- GenomicRanges::GRanges(
-    "chr1", IRanges::IRanges(tss[annotated], width = 5000), strand = "+", gene_name = genes[annotated])
+    "chr1", IRanges::IRanges(tss[annotated], width = 5000), strand = "+", gene_name = genes[annotated],
+    tx_id = genes[annotated])
   obj$data_split <- split
   obj
 }
