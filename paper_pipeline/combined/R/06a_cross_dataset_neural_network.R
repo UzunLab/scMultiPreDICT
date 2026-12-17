@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # ============================================================================
-# Step_06a: Cross-Dataset Neural Network Generalization
+# Step 06a: Cross-Dataset Neural Network Generalization
 # ============================================================================
 # Run cross-dataset neural-network generalization in one of two modes:
 # (1) refit on the source dataset after aligning the shared predictor space
@@ -17,8 +17,10 @@
 #     --model-mode pretrained
 # ============================================================================
 
+# Record start time
 start_time <- Sys.time()
 
+# Folder of this script, taken from the --file= argument ("." if not run with Rscript)
 get_script_dir <- function() {
   args <- commandArgs(trailingOnly = FALSE)
   file_arg <- grep("^--file=", args, value = TRUE)
@@ -29,9 +31,11 @@ get_script_dir <- function() {
   "."
 }
 
+# Load the shared cross-dataset helpers
 script_dir <- get_script_dir()
 source(file.path(script_dir, "utils", "cross_dataset_utils.R"))
 
+# Print the command-line help text
 print_help <- function() {
   cat("
 Cross-Dataset Neural Network Generalization
@@ -90,30 +94,38 @@ Outputs:
 ")
 }
 
+# Parse the command-line options
 opts <- parse_cli_args(commandArgs(trailingOnly = TRUE))
+# Print help and exit if asked
 if (isTRUE(opts$help) || isTRUE(opts$h)) {
   print_help()
   quit(status = 0)
 }
 
+# Stop if either config is missing
 if (is.null(opts$train_config) || is.null(opts$test_config)) {
   print_help()
   stop("--train-config and --test-config are required")
 }
 
+# Load libraries
 suppressPackageStartupMessages({
   library(reticulate)
   library(dplyr)
   library(Matrix)
 })
 
+# Load the source and external configs
 train_cfg <- load_pipeline_config(opts$train_config)
 test_cfg <- load_pipeline_config(opts$test_config)
 
+# Sample names of the source and external datasets
 train_dataset <- as.character(cfg_get(train_cfg, "SAMPLE_NAME", "train_dataset"))
 test_dataset <- as.character(cfg_get(test_cfg, "SAMPLE_NAME", "test_dataset"))
+# Label for this source-to-external pair
 pair_label <- paste0(path_safe_label(train_dataset), "_to_", path_safe_label(test_dataset))
 
+# Stop if the two configs have different species, unless allowed
 allow_species_mismatch <- parse_bool(opts$allow_species_mismatch, default = FALSE)
 train_species <- as.character(cfg_get(train_cfg, "SPECIES", "unknown"))
 test_species <- as.character(cfg_get(test_cfg, "SPECIES", "unknown"))
@@ -124,18 +136,23 @@ if (!allow_species_mismatch && !identical(train_species, test_species)) {
   ))
 }
 
+# Feature arm and the feature folders of both datasets
 feature_arm <- resolve_feature_arm_label(train_cfg, opts$feature_arm)
 train_feature_dir <- resolve_feature_dir(train_cfg, feature_arm, opts$train_feature_dir)
 test_feature_dir <- resolve_feature_dir(test_cfg, feature_arm, opts$test_feature_dir)
+# refit or pretrained mode and path-safe run label
 MODEL_MODE <- parse_model_mode(opts$model_mode, default = "refit")
 run_label <- normalize_run_label(opts$run_label)
+# Output folder for this pair, feature arm and run label
 output_dir <- resolve_cross_output_dir(
   train_cfg, "NEURAL_NETWORKS", pair_label, feature_arm,
   opts$output_dir, run_label
 )
+# Add a mode subfolder for pretrained runs
 if (!identical(MODEL_MODE, "refit")) {
   output_dir <- append_mode_dir(output_dir, MODEL_MODE)
 }
+# Source model folder in pretrained mode, else empty
 TRAIN_MODEL_DIR <- if (identical(MODEL_MODE, "pretrained")) {
   resolve_source_model_dir(
     train_cfg, "NEURAL_NETWORKS", opts$train_model_dir
@@ -144,6 +161,7 @@ TRAIN_MODEL_DIR <- if (identical(MODEL_MODE, "pretrained")) {
   ""
 }
 
+# Gene sets that have feature files in both datasets
 gene_set_arg <- opts$gene_set %||% cfg_get(train_cfg, "MODEL_GENE_SET", "both")
 gene_sets_to_process <- resolve_gene_sets_to_process(
   train_feature_dir,
@@ -152,6 +170,7 @@ gene_sets_to_process <- resolve_gene_sets_to_process(
   config_gene_set = cfg_get(train_cfg, "MODEL_GENE_SET", "both")
 )
 
+# Stop if no gene set is shared
 if (length(gene_sets_to_process) == 0) {
   stop(sprintf(
     paste(
@@ -164,6 +183,7 @@ if (length(gene_sets_to_process) == 0) {
   ))
 }
 
+# Comma-separated text to a numeric vector (default if empty or invalid)
 parse_numeric_vector <- function(value, default) {
   if (is.null(value) || length(value) == 0) {
     return(default)
@@ -175,10 +195,12 @@ parse_numeric_vector <- function(value, default) {
   if (length(parsed) == 0) default else parsed
 }
 
+# Comma-separated text to an integer vector
 parse_integer_vector <- function(value, default) {
   as.integer(parse_numeric_vector(value, default))
 }
 
+# Network settings from the options, else from the source config
 RANDOM_SEED <- parse_int(opts$seed, cfg_get(train_cfg, "SEED_MODEL", 123L))
 NN_HIDDEN_UNITS <- parse_int(
   opts$hidden_units, cfg_get(train_cfg, "NN_HIDDEN_UNITS", 256L)
@@ -186,6 +208,7 @@ NN_HIDDEN_UNITS <- parse_int(
 NN_N_HIDDEN_LAYERS <- parse_int(
   opts$hidden_layers, cfg_get(train_cfg, "NN_N_HIDDEN_LAYERS", 3L)
 )
+# Allow 1 to 3 hidden layers only
 if (!is.finite(NN_N_HIDDEN_LAYERS) || NN_N_HIDDEN_LAYERS < 1L) {
   stop("NN_N_HIDDEN_LAYERS must be a positive integer")
 }
@@ -199,6 +222,7 @@ NN_MAX_EPOCHS <- parse_int(opts$max_epochs, cfg_get(train_cfg, "NN_MAX_EPOCHS", 
 NN_EARLY_STOP_PATIENCE <- parse_int(
   opts$patience, cfg_get(train_cfg, "NN_EARLY_STOP_PATIENCE", 10L)
 )
+# Grid search on or off and the grid values
 NN_USE_GRID_SEARCH <- parse_bool(
   opts$grid_search,
   default = isTRUE(cfg_get(train_cfg, "NN_USE_GRID_SEARCH", TRUE))
@@ -213,23 +237,28 @@ NN_GRID_BATCH <- parse_integer_vector(
   opts$grid_batch, cfg_get(train_cfg, "NN_GRID_BATCH", c(256L, 512L))
 )
 
+# External splits to score, minimum shared predictors and optional gene limit
 external_splits <- parse_split_list(opts$external_splits, default = "test")
 min_common_features <- parse_int(opts$min_common_features, default = 1L)
 max_genes <- parse_int(opts$max_genes, default = NA_integer_)
 
+# TensorFlow conda env from the options or config; stop if none
 conda_env <- as.character(opts$conda_env %||% cfg_get(train_cfg, "CONDA_ENV_NAME", ""))
 if (!nzchar(conda_env)) {
   stop("No TensorFlow conda environment configured. Set CONDA_ENV_NAME or pass --conda-env.")
 }
 
+# Activate the env, use one TensorFlow thread and import TensorFlow
 use_condaenv(conda_env, required = TRUE)
 Sys.setenv(TF_NUM_INTRAOP_THREADS = "1", TF_NUM_INTEROP_THREADS = "1")
 tf <- reticulate::import("tensorflow", delay_load = FALSE)
 
+# Set R and TensorFlow seeds and make the output folder
 set.seed(RANDOM_SEED)
 try(tf$random$set_seed(as.integer(RANDOM_SEED)), silent = TRUE)
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 
+# Print the run settings
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 06a: Cross-Dataset Neural Network\n")
@@ -254,10 +283,12 @@ cat(sprintf("Conda environment:    %s\n", conda_env))
 cat(sprintf("Random seed:          %d\n", RANDOM_SEED))
 cat(sprintf("Hidden layers:        %d\n", NN_N_HIDDEN_LAYERS))
 cat(sprintf("Hidden units:         %d\n", NN_HIDDEN_UNITS))
+# Write combined predictions only if asked
 SAVE_PREDICTIONS <- parse_bool(opts$save_predictions, default = FALSE)
 cat(sprintf("Grid search:          %s\n", if (NN_USE_GRID_SEARCH) "yes" else "no"))
 cat(sprintf("Save predictions:     %s\n\n", if (SAVE_PREDICTIONS) "yes" else "no"))
 
+# Warn that RNA-only pretrained transfer needs the same predictor genes in both datasets
 if (identical(MODEL_MODE, "pretrained") && identical(feature_arm, "rna_only")) {
   cat("NOTE: RNA-only pretrained transfer requires the external dataset to contain\n")
   cat("      the exact saved source predictor gene list. If each dataset used its\n")
@@ -266,10 +297,13 @@ if (identical(MODEL_MODE, "pretrained") && identical(feature_arm, "rna_only")) {
   cat("      feature extraction setup when exact predictor identity is required.\n\n")
 }
 
+# Keras model with 1-3 ReLU layers (units, units/2, units/4), dropout, Adam and MSE loss
 build_keras_model <- function(input_dim, n_units = 256, n_hidden_layers = 3,
                               dropout_rate = 0.1, learning_rate = 1e-3) {
+  # Empty sequential Keras model
   model <- tf$keras$models$Sequential()
 
+  # First hidden layer with the input size
   model$add(tf$keras$layers$Dense(
     units = as.integer(n_units),
     activation = "relu",
@@ -279,6 +313,7 @@ build_keras_model <- function(input_dim, n_units = 256, n_hidden_layers = 3,
     model$add(tf$keras$layers$Dropout(rate = dropout_rate))
   }
 
+  # Second hidden layer
   if (n_hidden_layers >= 2) {
     model$add(tf$keras$layers$Dense(
       units = as.integer(max(1, n_units / 2)),
@@ -289,6 +324,7 @@ build_keras_model <- function(input_dim, n_units = 256, n_hidden_layers = 3,
     }
   }
 
+  # Third hidden layer
   if (n_hidden_layers >= 3) {
     model$add(tf$keras$layers$Dense(
       units = as.integer(max(1, n_units / 4)),
@@ -299,6 +335,7 @@ build_keras_model <- function(input_dim, n_units = 256, n_hidden_layers = 3,
     }
   }
 
+  # Linear output layer and compile
   model$add(tf$keras$layers$Dense(units = as.integer(1), activation = "linear"))
   model$compile(
     optimizer = tf$keras$optimizers$Adam(learning_rate = learning_rate),
@@ -308,18 +345,21 @@ build_keras_model <- function(input_dim, n_units = 256, n_hidden_layers = 3,
   model
 }
 
+# Predictions on the original target scale
 predict_nn <- function(model, eval_set, y_mu, y_sd) {
   x_tf <- tf$convert_to_tensor(as.matrix(eval_set$X), dtype = tf$float32)
   pred_s <- as.numeric(model$predict(x_tf, batch_size = as.integer(1024), verbose = 0L))
   pred_s * y_sd + y_mu
 }
 
+# Number of input features of a saved Keras model (NA if unknown)
 extract_model_input_dim <- function(model) {
   shape <- tryCatch(model$input_shape, error = function(e) NULL)
   if (is.null(shape)) {
     return(NA_integer_)
   }
 
+  # Second element of the (possibly nested) input shape
   extract_dim <- function(x) {
     if (is.null(x)) {
       return(NA_integer_)
@@ -341,12 +381,15 @@ extract_model_input_dim <- function(model) {
 
 train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_gene,
                                     set_output_dir) {
+  # Per-gene output folder
   gene_output_dir <- file.path(set_output_dir, gene_name)
   dir.create(gene_output_dir, recursive = TRUE, showWarnings = FALSE)
 
   cat(sprintf("\n[%s] Cross-dataset neural network\n", gene_name))
+  # Clear the previous TensorFlow session
   try(tf$keras$backend$clear_session(), silent = TRUE)
 
+  # Defaults before a model is loaded or fitted
   source_model_path <- ""
   analysis_meta <- NULL
   best_model <- NULL
@@ -361,9 +404,11 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
   results_grid <- list()
 
   if (identical(MODEL_MODE, "pretrained")) {
+    # Path of the saved source model
     source_model_path <- find_gene_artifact(
       TRAIN_MODEL_DIR, gene_set_name, gene_name, "best_model.keras"
     )
+    # Stop for this gene if no saved model was found
     if (!nzchar(source_model_path)) {
       return(list(
         gene = gene_name,
@@ -372,6 +417,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       ))
     }
 
+    # Saved hyperparameters of the source model, if present
     metadata_path <- find_gene_artifact(
       TRAIN_MODEL_DIR, gene_set_name, gene_name, "analysis_metadata.csv"
     )
@@ -382,6 +428,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       )
     }
 
+    # Saved feature names and scaler of the source model, if present
     trained_metadata <- NULL
     trained_metadata_path <- find_gene_artifact(
       TRAIN_MODEL_DIR, gene_set_name, gene_name, "trained_model_metadata.rds"
@@ -396,6 +443,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       )
     }
 
+    # Feature names and scaler from the saved metadata, without the target gene
     saved_feature_names <- character(0)
     saved_scaler <- NULL
     if (!is.null(trained_metadata)) {
@@ -404,6 +452,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       saved_feature_names <- unique(setdiff(saved_feature_names[nzchar(saved_feature_names)], gene_name))
       saved_scaler <- trained_metadata$preprocessing$scaler %||% NULL
     }
+    # Fall back to the source training columns if no names were saved
     if (length(saved_feature_names) == 0) {
       saved_feature_names <- setdiff(colnames(train_gene$train$X), gene_name)
       warning(sprintf(
@@ -412,6 +461,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       ))
     }
 
+    # Build source and external matrices with the saved feature list and scaler
     prepared <- prepare_pretrained_gene_data(
       train_gene = train_gene,
       test_gene = test_gene,
@@ -424,16 +474,19 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       min_common_features = min_common_features
     )
 
+    # Stop for this gene if the data could not be prepared
     if (!identical(prepared$status, "success")) {
       return(list(gene = gene_name, status = "failed", error = prepared$error))
     }
 
+    # Evaluation sets and the source training and validation data
     eval_sets <- prepared$eval_sets
     X_tr <- as.matrix(eval_sets$SourceTrain$X)
     y_tr <- as.numeric(eval_sets$SourceTrain$y)
     X_va <- as.matrix(eval_sets$SourceVal$X)
     y_va <- as.numeric(eval_sets$SourceVal$y)
 
+    # Stop if there are no shared predictors or the source target is constant
     if (ncol(X_tr) == 0) {
       return(list(gene = gene_name, status = "failed", error = "No shared predictors"))
     }
@@ -441,12 +494,14 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       return(list(gene = gene_name, status = "failed", error = "Zero variance in source training labels"))
     }
 
+    # Print the shared predictor count and model path
     cat(sprintf("  Shared predictors: %d (%d ATAC, %d RNA HVG)\n",
                 prepared$n_common_features,
                 prepared$n_common_atac_features,
                 prepared$n_common_hvg_features))
     cat(sprintf("  - Reusing saved source model: %s\n", source_model_path))
 
+    # Training mean and SD of the target (SD set to 1 if 0 or non-finite)
     y_mu <- mean(y_tr, na.rm = TRUE)
     y_sd <- stats::sd(y_tr, na.rm = TRUE)
     if (!is.finite(y_sd) || y_sd == 0) {
@@ -457,6 +512,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       y_sd <- 1
     }
 
+    # Load the saved model; NULL if it fails
     best_model <- tryCatch(
       tf$keras$models$load_model(source_model_path),
       error = function(e) {
@@ -464,10 +520,12 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
         NULL
       }
     )
+    # Stop for this gene if the model could not be loaded
     if (is.null(best_model)) {
       return(list(gene = gene_name, status = "failed", error = "Could not load saved neural network"))
     }
 
+    # Stop if the model input size differs from the aligned feature count
     expected_input_dim <- extract_model_input_dim(best_model)
     if (!is.na(expected_input_dim) && expected_input_dim != ncol(X_tr)) {
       return(list(
@@ -480,6 +538,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       ))
     }
 
+    # Best hyperparameters and validation RMSE from the saved metadata
     if (!is.null(analysis_meta) && nrow(analysis_meta) > 0) {
       best_params <- data.frame(
         n_units = if ("Best_n_units" %in% names(analysis_meta)) as.numeric(analysis_meta$Best_n_units[[1L]]) else NA_real_,
@@ -493,6 +552,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       }
     }
   } else {
+    # Shared predictors scaled on the source training split
     prepared <- prepare_cross_gene_data(
       train_gene = train_gene,
       test_gene = test_gene,
@@ -503,16 +563,19 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       min_common_features = min_common_features
     )
 
+    # Stop for this gene if the data could not be prepared
     if (!identical(prepared$status, "success")) {
       return(list(gene = gene_name, status = "failed", error = prepared$error))
     }
 
+    # Evaluation sets and the source training and validation data
     eval_sets <- prepared$eval_sets
     X_tr <- as.matrix(eval_sets$SourceTrain$X)
     y_tr <- as.numeric(eval_sets$SourceTrain$y)
     X_va <- as.matrix(eval_sets$SourceVal$X)
     y_va <- as.numeric(eval_sets$SourceVal$y)
 
+    # Stop if there are no shared predictors or the source target is constant
     if (ncol(X_tr) == 0) {
       return(list(gene = gene_name, status = "failed", error = "No shared predictors"))
     }
@@ -520,11 +583,13 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       return(list(gene = gene_name, status = "failed", error = "Zero variance in source training labels"))
     }
 
+    # Print the shared predictor counts
     cat(sprintf("  Shared predictors: %d (%d ATAC, %d RNA HVG)\n",
                 prepared$n_common_features,
                 prepared$n_common_atac_features,
                 prepared$n_common_hvg_features))
 
+    # Training mean and SD of the target (SD set to 1 if 0 or non-finite)
     y_mu <- mean(y_tr, na.rm = TRUE)
     y_sd <- stats::sd(y_tr, na.rm = TRUE)
     if (!is.finite(y_sd) || y_sd == 0) {
@@ -534,18 +599,22 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       ))
       y_sd <- 1
     }
+    # Standardized targets for training and validation
     y_tr_s <- (y_tr - y_mu) / y_sd
     y_va_s <- (y_va - y_mu) / y_sd
 
+    # Convert to TensorFlow tensors
     x_tr_tf <- tf$convert_to_tensor(X_tr, dtype = tf$float32)
     y_tr_tf <- tf$convert_to_tensor(matrix(y_tr_s, ncol = 1), dtype = tf$float32)
     x_va_tf <- tf$convert_to_tensor(X_va, dtype = tf$float32)
     y_va_tf <- tf$convert_to_tensor(matrix(y_va_s, ncol = 1), dtype = tf$float32)
 
+    # Best model so far
     best_model <- NULL
     best_params <- NULL
     best_val_rmse <- Inf
 
+    # Build and fit one model; return it with its validation RMSE and R²
     fit_one <- function(params) {
       model <- build_keras_model(
         input_dim = ncol(X_tr),
@@ -555,6 +624,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
         learning_rate = params$learning_rate
       )
 
+      # Fit with early stopping on validation loss; NULL if fitting fails
       history <- tryCatch(
         model$fit(
           x = x_tr_tf,
@@ -575,10 +645,12 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
         }
       )
 
+      # No model if fitting failed
       if (is.null(history)) {
         return(list(model = NULL, val_rmse = NA_real_, val_r2 = NA_real_))
       }
 
+      # Validation predictions on the original scale
       val_pred <- predict_nn(model, eval_sets$SourceVal, y_mu, y_sd)
       list(
         model = model,
@@ -587,6 +659,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       )
     }
 
+    # All combinations of units, dropout, learning rate and batch size
     if (NN_USE_GRID_SEARCH) {
       grid <- expand.grid(
         n_units = NN_GRID_UNITS,
@@ -597,6 +670,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       )
 
       cat(sprintf("  Grid search combinations: %d\n", nrow(grid)))
+      # Fit one model per combination
       for (i in seq_len(nrow(grid))) {
         params <- grid[i, , drop = FALSE]
         cat(sprintf(
@@ -605,12 +679,14 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
         ))
 
         fit_result <- fit_one(params)
+        # Store this combination's validation scores
         results_grid[[i]] <- cbind(
           params,
           val_RMSE = fit_result$val_rmse,
           val_R2 = fit_result$val_r2
         )
 
+        # Keep the model with the lowest validation RMSE
         if (!is.na(fit_result$val_rmse) && fit_result$val_rmse < best_val_rmse) {
           best_val_rmse <- fit_result$val_rmse
           best_model <- fit_result$model
@@ -618,6 +694,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
         }
       }
     } else {
+      # Fixed hyperparameters from the config
       best_params <- data.frame(
         n_units = NN_HIDDEN_UNITS,
         dropout_rate = NN_DROPOUT_RATE,
@@ -625,6 +702,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
         batch_size = NN_BATCH_SIZE,
         stringsAsFactors = FALSE
       )
+      # Fit one model with the fixed hyperparameters
       fit_result <- fit_one(best_params)
       best_model <- fit_result$model
       best_val_rmse <- fit_result$val_rmse
@@ -635,19 +713,23 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
       )
     }
 
+    # Stop for this gene if no fit succeeded
     if (is.null(best_model)) {
       return(list(gene = gene_name, status = "failed", error = "No neural network fit succeeded"))
     }
   }
 
+  # Predictions for every evaluation set
   predictions <- lapply(eval_sets, function(eval_set) {
     predict_nn(best_model, eval_set, y_mu, y_sd)
   })
 
+  # Metric rows for every evaluation set
   all_metrics <- dplyr::bind_rows(Map(function(eval_set, pred) {
     make_metric_row("DeepNN", eval_set, pred)
   }, eval_sets, predictions))
 
+  # Gene, dataset, feature arm, mode and feature count columns
   all_metrics$Gene <- gene_name
   all_metrics$GeneSet <- gene_set_name
   all_metrics$TrainDataset <- train_dataset
@@ -662,9 +744,11 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
   all_metrics$N_Source_Features <- prepared$n_source_features
   all_metrics$N_External_Features <- prepared$n_external_features
 
+  # Per-gene metrics
   utils::write.csv(all_metrics, file.path(gene_output_dir, "metrics.csv"),
                    row.names = FALSE)
 
+  # Actual and predicted values per cell for each evaluation set
   for (eval_name in names(eval_sets)) {
     pred_cols <- data.frame(DeepNN = predictions[[eval_name]],
                             check.names = FALSE)
@@ -675,18 +759,21 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
     )
   }
 
+  # Save which features are shared between the datasets
   utils::write.csv(
     prepared$feature_alignment,
     file.path(gene_output_dir, "feature_alignment.csv"),
     row.names = FALSE
   )
 
+  # Save the grid results
   if (length(results_grid) > 0) {
     grid_df <- do.call(rbind, results_grid)
     utils::write.csv(grid_df, file.path(gene_output_dir, "grid_search_results.csv"),
                      row.names = FALSE)
   }
 
+  # Save the refit model and its preprocessing
   if (identical(MODEL_MODE, "refit")) {
     model_path <- normalizePath(file.path(gene_output_dir, "best_model.keras"),
                                 mustWork = FALSE)
@@ -719,9 +806,11 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
     )
   }
 
+  # Best hyperparameters (NA if unknown)
   best_n_units <- if (!is.null(best_params) && nrow(best_params) > 0) as.numeric(best_params$n_units[[1L]]) else NA_real_
   best_dropout_rate <- if (!is.null(best_params) && nrow(best_params) > 0) as.numeric(best_params$dropout_rate[[1L]]) else NA_real_
   best_batch_size <- if (!is.null(best_params) && nrow(best_params) > 0) as.numeric(best_params$batch_size[[1L]]) else NA_real_
+  # Hidden layers: config value in refit mode, else from the saved metadata
   hidden_layers_value <- if (identical(MODEL_MODE, "refit")) {
     NN_N_HIDDEN_LAYERS
   } else if (!is.null(analysis_meta) && nrow(analysis_meta) > 0 && "N_Hidden_Layers" %in% names(analysis_meta)) {
@@ -730,6 +819,7 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
     NA_integer_
   }
 
+  # One-row table of gene, datasets, settings and data sizes
   metadata <- data.frame(
     Gene = gene_name,
     GeneSet = gene_set_name,
@@ -756,44 +846,57 @@ train_cross_nn_for_gene <- function(gene_name, gene_set_name, train_gene, test_g
     AnalysisDate = as.character(Sys.time()),
     stringsAsFactors = FALSE
   )
+  # Save the metadata
   utils::write.csv(metadata, file.path(gene_output_dir, "analysis_metadata.csv"),
                    row.names = FALSE)
 
+  # Clear the TensorFlow session
   try(tf$keras$backend$clear_session(), silent = TRUE)
 
+  # Return the status, metrics and metadata
   list(gene = gene_name, status = "success", metrics = all_metrics,
        metadata = metadata)
 }
 
+# Run each gene set
 for (gene_set_name in gene_sets_to_process) {
+  # Print a header for this gene set
   cat("\n", paste(rep("=", 70), collapse = ""), "\n", sep = "")
   cat(sprintf("Processing gene set: %s\n", gene_set_name))
   cat(paste(rep("=", 70), collapse = ""), "\n", sep = "")
 
+  # Load the per-gene features of both datasets
   train_features <- load_gene_features(train_feature_dir, gene_set_name)
   test_features <- load_gene_features(test_feature_dir, gene_set_name)
+  # Target genes present in both datasets
   shared_genes <- sort(intersect(names(train_features), names(test_features)))
 
+  # Keep only the first max_genes genes if set
   if (!is.na(max_genes) && max_genes > 0L) {
     shared_genes <- head(shared_genes, max_genes)
   }
 
+  # Output folder for this gene set
   set_output_dir <- file.path(output_dir, gene_set_name)
   dir.create(set_output_dir, recursive = TRUE, showWarnings = FALSE)
 
+  # Print the gene counts
   cat(sprintf("Source genes:      %d\n", length(train_features)))
   cat(sprintf("External genes:    %d\n", length(test_features)))
   cat(sprintf("Shared targets:    %d\n", length(shared_genes)))
   cat(sprintf("Gene-set output:   %s\n", set_output_dir))
 
+  # Skip the gene set if no target gene is shared
   if (length(shared_genes) == 0) {
     warning(sprintf("No shared target genes for gene set %s", gene_set_name))
     next
   }
 
+  # One result slot per shared gene
   results <- vector("list", length(shared_genes))
   names(results) <- shared_genes
 
+  # Train each gene in turn; record a failure if an error occurs
   for (i in seq_along(shared_genes)) {
     gene_name <- shared_genes[[i]]
     cat(sprintf("\n[%d/%d] Gene: %s\n", i, length(shared_genes), gene_name))
@@ -812,8 +915,10 @@ for (gene_set_name in gene_sets_to_process) {
     )
   }
 
+  # Combine and save the gene-set metrics
   aggregate <- write_cross_aggregate(results, set_output_dir, gene_set_name)
 
+  # Print the external test summary
   if (!is.null(aggregate$summary) && nrow(aggregate$summary) > 0) {
     cat("\nExternal test summary:\n")
     print(
@@ -825,11 +930,14 @@ for (gene_set_name in gene_sets_to_process) {
     )
   }
 
+  # Combine all per-gene predictions into one long table if asked
   if (SAVE_PREDICTIONS) {
     cat("  Aggregating per-gene predictions...\n")
+    # All per-gene prediction files
     pred_files <- list.files(set_output_dir,
                              pattern = "^predictions_.*\\.csv$",
                              recursive = TRUE, full.names = TRUE)
+    # Split name from a prediction file name
     split_label <- function(fn) {
       s <- tolower(sub("^predictions_", "", sub("\\.csv$", "", basename(fn))))
       switch(s,
@@ -839,7 +947,9 @@ for (gene_set_name in gene_sets_to_process) {
              externaltest = "ExternalTest",
              s)
     }
+    # Columns that are not model predictions
     meta_cols <- c("Cell_ID", "Dataset", "SourceSplit", "Actual")
+    # Read each file and reshape to one row per cell and model
     combined_preds <- dplyr::bind_rows(lapply(pred_files, function(pf) {
       gene <- basename(dirname(pf))
       d <- tryCatch(utils::read.csv(pf, stringsAsFactors = FALSE),
@@ -857,6 +967,7 @@ for (gene_set_name in gene_sets_to_process) {
       long$ModelMode    <- MODEL_MODE
       long
     }))
+    # Rename the cell column, add residuals and save
     if (!is.null(combined_preds) && nrow(combined_preds) > 0L) {
       combined_preds <- dplyr::rename(combined_preds, Metacell = Cell_ID)
       combined_preds$Residual <- combined_preds$Predicted - combined_preds$Actual
@@ -867,7 +978,9 @@ for (gene_set_name in gene_sets_to_process) {
   }
 }
 
+# Total runtime in minutes
 runtime <- difftime(Sys.time(), start_time, units = "mins")
+# Print the completion summary
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 06a COMPLETE\n")

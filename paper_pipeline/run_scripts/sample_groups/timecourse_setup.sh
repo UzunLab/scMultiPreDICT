@@ -11,8 +11,10 @@
 # Pipeline phases run from the paper_pipeline folder (SCMP_REPO).
 # Usage: SCMP_REPO=<paper_pipeline folder> bash timecourse_setup.sh configs|tissue|celltypes|union|models [--dry-run]
 
+# Stop on errors, unset variables and failed pipes; SCMP_REPO must be set
 set -euo pipefail
 : "${SCMP_REPO:?Set SCMP_REPO to the paper_pipeline folder}"
+# Run and results folders, manifest, code checkout, phase and --dry-run
 PEAK=${SCMP_RUNS_ROOT}
 RESULTS=${SCMP_RESULTS_ROOT}
 NEW_RESULTS=$RESULTS/TARGETS1000_2026-10-22
@@ -36,6 +38,7 @@ set_value() {
 
 case "$PHASE" in
   configs)
+    # Config of each tissue and cell type in each arm, copied from the tissue's current config
     for TISSUE in $TISSUES; do
       for CONTEXT in $TISSUE $(cell_types_of "$TISSUE"); do
         for ARM in scRNA_scATAC scRNA_only scATAC_only; do
@@ -43,7 +46,8 @@ case "$PHASE" in
           DST=$PEAK/TARGETS1000/$ARM/configs/$CONTEXT/config.R
           mkdir -p "$(dirname "$DST")"
           # Results paths of all three arms moved under TARGETS1000_2026-10-22
-          sed -E "s#EWURA_ESI/(scRNA_scATAC|scRNA_only|scATAC_only)/#EWURA_ESI/TARGETS1000_2026-10-22/\1/#g" "$SRC" > "$DST"
+          sed -E "s#${RESULTS}/(scRNA_scATAC|scRNA_only|scATAC_only)/#${NEW_RESULTS}/\1/#g" "$SRC" > "$DST"
+          # Sample name, 1,000 targets and no saved models
           set_value "$DST" '^SAMPLE_NAME <- "[^"]*"' "SAMPLE_NAME <- \"$CONTEXT\""
           set_value "$DST" '^N_HVG_GENES <- [0-9]+' 'N_HVG_GENES <- 1000'
           set_value "$DST" '"SCMP_SAVE_TRAINED_MODELS", "TRUE"' '"SCMP_SAVE_TRAINED_MODELS", "FALSE"'
@@ -74,12 +78,14 @@ case "$PHASE" in
       done
     done ;;
   tissue|celltypes)
+    # Whole tissues, or the cell types comma-separated; then step 2 (data split)
     CONTEXTS=$(echo $TISSUES | tr ' ' ',')
     [ "$PHASE" = celltypes ] && CONTEXTS=$(echo $ALL_CELL_TYPES | tr ' ' ',')
     cd "$SCMP_REPO"
     bash combined/submit_datasets.sh --settings "$PEAK/TARGETS1000/scRNA_scATAC/jobs/settings/combined_submit_settings.sh" \
       --datasets "$CONTEXTS" --start-step 2 --stop-step 2 "${EXTRA[@]}" ;;
   union)
+    # R environment; union targets of each whole tissue
     E=${SCMP_R_ENV}
     for TISSUE in $TISSUES; do
       LC_ALL=C.UTF-8 R_LIBS=$E/lib/R/library R_LIBS_USER=$E/lib/R/library R_LIBS_SITE="" "$E/bin/Rscript" -e '
@@ -93,6 +99,7 @@ case "$PHASE" in
         "$NEW_RESULTS/scRNA_scATAC/data/processed/target_genes" "$TISSUE" $(cell_types_of "$TISSUE")
     done ;;
   models)
+    # All contexts, comma-separated
     DATASETS=$(echo $TISSUES $ALL_CELL_TYPES | tr ' ' ',')
     cd "$SCMP_REPO"
     # arm, settings file, first step, last step

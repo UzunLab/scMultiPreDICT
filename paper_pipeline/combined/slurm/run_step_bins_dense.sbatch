@@ -3,8 +3,10 @@
 # Generic Pipeline Step Runner - Combined (RNA+ATAC, Dense Bins)
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Stop if a required variable is missing
 for var in CONFIG_PATH STEP_NUM PIPELINE_DIR CONDA_ENV_NAME; do
     if [ -z "${!var:-}" ]; then
         echo "ERROR: Required environment variable $var is not set."
@@ -13,6 +15,7 @@ for var in CONFIG_PATH STEP_NUM PIPELINE_DIR CONDA_ENV_NAME; do
     fi
 done
 
+# Find and load conda's shell setup
 CONDA_FOUND=false
 for conda_init in "$HOME/miniconda3/etc/profile.d/conda.sh" \
                   "$HOME/anaconda3/etc/profile.d/conda.sh" \
@@ -30,12 +33,14 @@ if ! $CONDA_FOUND; then
     exit 1
 fi
 
+# Activate the environment and use its R library
 conda activate "$CONDA_ENV_NAME"
 
 export R_LIBS="$CONDA_PREFIX/lib/R/library"
 export R_LIBS_USER="$CONDA_PREFIX/lib/R/library"
 export R_LIBS_SITE=""
 
+# Print the job details
 echo "============================================"
 echo "scMultiPreDICT - Combined Dense Bin Step"
 echo "============================================"
@@ -51,15 +56,19 @@ echo "Node:          ${SLURM_NODELIST:-local}"
 echo "Start Time:    $(date)"
 echo "============================================"
 
+# Run from the arm folder
 cd "$PIPELINE_DIR"
 
+# Print the command
 echo ""
 echo "Running: Rscript run_pipeline_bins_dense.R --config \"$CONFIG_PATH\" --steps $STEP_NUM"
 echo ""
 
+# Point the step scripts to the config and run the step
 export SCMULTIPREDICT_CONFIG="$CONFIG_PATH"
 Rscript run_pipeline_bins_dense.R --config "$CONFIG_PATH" --steps "$STEP_NUM"
 
+# Print the exit code
 EXIT_CODE=$?
 
 echo ""

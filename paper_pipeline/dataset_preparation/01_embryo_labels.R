@@ -10,6 +10,7 @@ source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE)
 
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(readr) })
 
+# Output, splits and config folders, the authors' metadata, and the embryo samples
 OUT_DIR <- file.path(RESULTS_ROOT, "DATASET_PREP_2026-10-19")
 SPLITS_DIR <- file.path(RESULTS_ROOT, "scRNA_scATAC/data/processed/splits")
 CONFIG_DIR <- file.path(RUNS_ROOT, "scRNA_scATAC/configs")
@@ -21,6 +22,7 @@ EMBRYO_CELLTYPES <- c(Forebrain_Midbrain_Hindbrain = "FMH", ExE_endoderm = "ExE_
 # Minimum cells per dataset (about the size of the smallest existing dataset, PBMC D1 B cells)
 MIN_CELLS <- 450
 
+# Create the label and barcode folders
 dir.create(file.path(OUT_DIR, "labels"), recursive = TRUE, showWarnings = FALSE)
 dir.create(file.path(OUT_DIR, "cells"), recursive = TRUE, showWarnings = FALSE)
 
@@ -44,6 +46,7 @@ for (s in EMBRYO_SAMPLES) {
   write_tsv(labels, file.path(OUT_DIR, "labels", paste0(s, "_celltype_labels.tsv")))
   label_rows[[s]] <- labels %>% mutate(Sample = s)
 }
+# Labels of all samples in one table
 labels_all <- bind_rows(label_rows)
 
 # Cells per cell type and sample
@@ -83,6 +86,7 @@ tissue_manifest <- tribble(
   file.path(SOURCE_ROOT, "Mouse_Brain/data/processed/seurat_obj/Mouse_Brain_With_Cell_Annotations_Multiome_processed.rds"), 14128L
 ) %>% mutate(cells_file = "", labels_file = "", raw_mtx = "", raw_features = "", raw_barcodes = "")
 
+# Save and print the manifest
 manifest <- bind_rows(tissue_manifest, embryo_manifest) %>%
   select(dataset, sibling_config, genome, n_cells, source_rds, cells_file, labels_file, raw_mtx, raw_features, raw_barcodes)
 write_tsv(manifest, file.path(OUT_DIR, "dataset_manifest.tsv"), na = "")

@@ -3,13 +3,16 @@
 # scMultiPreDICT - Combined Dense Bin Pipeline Runner
 # ============================================================================
 
+# Command-line arguments
 args <- commandArgs(trailingOnly = TRUE)
 
+# Defaults: base config and all steps
 config_path <- "config.R"
 start_step <- 1
 stop_step <- 7
 specific_steps <- NULL
 
+# Read each option and its value; --help prints the usage and exits
 i <- 1
 while (i <= length(args)) {
   if (args[i] == "--config") {
@@ -36,10 +39,12 @@ while (i <= length(args)) {
     cat("  --help           Show this help message\n\n")
     quit(status = 0)
   } else {
+    # Skip unknown arguments
     i <- i + 1
   }
 }
 
+# Print the header
 cat("\n")
 cat("============================================================\n")
 cat("            scMultiPreDICT Combined Dense Bin Runner        \n")
@@ -48,15 +53,18 @@ cat("  Gene Expression Prediction from RNA + Genome-wide ATAC Bins\n")
 cat("============================================================\n")
 cat("\n")
 
+# Stop if the base config is missing
 if (!file.exists(config_path)) {
   stop("Config file not found: ", config_path,
        "\nPlease point --config to your dataset-specific config.R")
 }
 
+# Write a temporary config that sources the base config and adds the bin arm settings and folders
 create_bin_overlay_config <- function(base_config_path) {
   base_config_path <- normalizePath(base_config_path)
   base_config_quoted <- encodeString(base_config_path, quote = '"')
 
+  # Lines of the overlay config
   overlay_lines <- c(
     sprintf("source(%s)", base_config_quoted),
     "",
@@ -111,18 +119,22 @@ create_bin_overlay_config <- function(base_config_path) {
     "if (exists(\"OUTPUT_FIGURES_DIR\", inherits = TRUE)) OUTPUT_FIGURES_DIR <- file.path(OUTPUT_FIGURES_DIR, ATAC_BIN_LABEL)"
   )
 
+  # Write it to a temporary file and return the path
   overlay_path <- tempfile("scmultipredict_combined_dense_bins_", fileext = ".R")
   writeLines(overlay_lines, overlay_path)
   overlay_path
 }
 
+# Overlay config used by every step; deleted at exit
 base_config_path <- normalizePath(config_path)
 bin_config_path <- create_bin_overlay_config(base_config_path)
 on.exit(unlink(bin_config_path), add = TRUE)
 Sys.setenv(SCMULTIPREDICT_CONFIG = bin_config_path)
 
+# Load the overlay config
 source(bin_config_path)
 
+# Define a fallback when the config has no print_config()
 if (!exists("print_config") || !is.function(print_config)) {
   print_config <- function() {
     cat("[INFO] Config summary printer is not available in this config.\n")
@@ -130,10 +142,12 @@ if (!exists("print_config") || !is.function(print_config)) {
 }
 print_config()
 
+# This runner supports the pca_lsi method only
 if (!identical(as.character(DIM_REDUCTION_METHOD), "pca_lsi")) {
   stop("The combined dense bin runner currently supports DIM_REDUCTION_METHOD = 'pca_lsi' only.")
 }
 
+# Create the bin, metacell, feature, model and figure folders
 dir.create(path.expand(ATAC_BIN_GENOME_OUTPUT_DIR), recursive = TRUE, showWarnings = FALSE)
 dir.create(path.expand(ATAC_BIN_METACELL_OUTPUT_DIR), recursive = TRUE, showWarnings = FALSE)
 dir.create(path.expand(ATAC_BIN_FEATURES_OUTPUT_DIR), recursive = TRUE, showWarnings = FALSE)
@@ -147,6 +161,7 @@ if (exists("OUTPUT_FIGURES_DIR", inherits = TRUE)) {
   dir.create(path.expand(OUTPUT_FIGURES_DIR), recursive = TRUE, showWarnings = FALSE)
 }
 
+# Print the configs and bin folders
 cat(sprintf("\nBase config: %s\n", base_config_path))
 cat(sprintf("Dense overlay config: %s\n", bin_config_path))
 cat(sprintf("ATAC bin label: %s\n", ATAC_BIN_LABEL))
@@ -155,6 +170,7 @@ cat(sprintf("Genome bin dir: %s\n", ATAC_BIN_GENOME_OUTPUT_DIR))
 cat(sprintf("Bin metacell dir: %s\n", ATAC_BIN_METACELL_OUTPUT_DIR))
 cat(sprintf("Bin feature dir: %s\n", ATAC_BIN_FEATURES_OUTPUT_DIR))
 
+# Steps to run: the given list, else start to stop
 if (!is.null(specific_steps)) {
   steps_to_run <- specific_steps
 } else {
@@ -162,6 +178,7 @@ if (!is.null(specific_steps)) {
 }
 cat(sprintf("\nSteps to execute: %s\n", paste(steps_to_run, collapse = ", ")))
 
+# Name and script of each step
 step_info <- list(
   list(name = "Quality Control", script = "R/01_quality_control.R"),
   list(name = "Data Splitting + Target Gene Resolution", script = "R/02_data_splitting.R"),
@@ -172,10 +189,13 @@ step_info <- list(
   list(name = "Neural Network Training", script = "R/06_neural_network.R")
 )
 
+# Start the timer
 start_time <- Sys.time()
 step_times <- list()
 
+# Run each step
 for (step_num in steps_to_run) {
+  # Skip step numbers outside the list
   if (step_num < 1 || step_num > length(step_info)) {
     warning(sprintf("Invalid step number: %d. Skipping.", step_num))
     next
@@ -183,6 +203,7 @@ for (step_num in steps_to_run) {
 
   step <- step_info[[step_num]]
 
+  # Print the step banner
   cat("\n")
   cat("------------------------------------------------------------\n")
   cat(sprintf("  STEP %d: %s\n", step_num, step$name))
@@ -190,11 +211,13 @@ for (step_num in steps_to_run) {
 
   step_start <- Sys.time()
 
+  # Skip a step whose script is missing
   if (!file.exists(step$script)) {
     warning(sprintf("Script not found: %s", step$script))
     next
   }
 
+  # Run the script in a fresh environment and time it; stop the pipeline on error
   tryCatch({
     source(step$script, local = new.env())
     step_times[[step_num]] <- difftime(Sys.time(), step_start, units = "mins")
@@ -207,9 +230,11 @@ for (step_num in steps_to_run) {
   })
 }
 
+# Total run time
 end_time <- Sys.time()
 total_time <- difftime(end_time, start_time, units = "mins")
 
+# Print the completion banner, step times and output folders
 cat("\n")
 cat("============================================================\n")
 cat("            COMBINED DENSE BIN PIPELINE COMPLETE            \n")

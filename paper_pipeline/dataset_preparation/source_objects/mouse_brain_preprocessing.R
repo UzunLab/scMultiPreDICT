@@ -1,6 +1,7 @@
 # Folder variables (RESULTS_ROOT, DATA_ROOT, ...) from paths.R one folder up
 source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])), "..", "paths.R"))
 
+# Packages for Seurat/Signac, the mm10 genome and annotation, plotting, and SingleR
 suppressPackageStartupMessages({
   library(Seurat)
   library(Signac)
@@ -18,21 +19,23 @@ suppressPackageStartupMessages({
 # Mouse brain multiome preprocessing
 #
 # Examples:
-#   Rscript preprocessing.R --run-mode=qc_only
-#   Rscript preprocessing.R --run-mode=annotate_only
-#   Rscript preprocessing.R --run-mode=full --cell-label=largest
+#   Rscript mouse_brain_preprocessing.R --run-mode=qc_only
+#   Rscript mouse_brain_preprocessing.R --run-mode=annotate_only
+#   Rscript mouse_brain_preprocessing.R --run-mode=full --cell-label=largest
 #
 # SLURM examples:
-#   sbatch --export=ALL,RUN_MODE=qc_only step_031_Mouse_Brain.sbatch
-#   sbatch --export=ALL,RUN_MODE=annotate_only step_031_Mouse_Brain.sbatch
-#   sbatch --export=ALL,RUN_MODE=full,CELL_LABEL=largest step_031_Mouse_Brain.sbatch
-#   sbatch --export=ALL,RUN_MODE=qc_only,QC_MIN_COUNT_RNA=1500,QC_MAX_COUNT_ATAC=22000,QC_MIN_TSS_ENRICHMENT=4 step_031_Mouse_Brain.sbatch
+#   sbatch --export=ALL,RUN_MODE=qc_only mouse_brain_preprocessing.sbatch
+#   sbatch --export=ALL,RUN_MODE=annotate_only mouse_brain_preprocessing.sbatch
+#   sbatch --export=ALL,RUN_MODE=full,CELL_LABEL=largest mouse_brain_preprocessing.sbatch
+#   sbatch --export=ALL,RUN_MODE=qc_only,QC_MIN_COUNT_RNA=1500,QC_MAX_COUNT_ATAC=22000,QC_MIN_TSS_ENRICHMENT=4 mouse_brain_preprocessing.sbatch
 # =============================================================================
 
+# TRUE for 1, true, t, yes or y (any case)
 parse_bool <- function(x) {
   tolower(x) %in% c("1", "true", "t", "yes", "y")
 }
 
+# Read --key=value arguments into a named list; "-" in keys becomes "_"
 parse_args <- function(args) {
   parsed <- list()
 
@@ -55,6 +58,7 @@ parse_args <- function(args) {
   parsed
 }
 
+# Print the options and the current defaults
 print_help <- function(defaults) {
   cat("Usage: Rscript preprocessing.R [--key=value ...]\n\n")
   cat("Important options:\n")
@@ -77,6 +81,7 @@ print_help <- function(defaults) {
   }
 }
 
+# Apply the parsed arguments to the defaults with each option's parser; stop on unknown options
 coerce_config <- function(defaults, overrides, parsers) {
   cfg <- defaults
 
@@ -91,16 +96,19 @@ coerce_config <- function(defaults, overrides, parsers) {
   cfg
 }
 
+# Replace runs of non-alphanumeric characters with "_"
 safe_label <- function(x) {
   gsub("[^A-Za-z0-9]+", "_", x)
 }
 
+# Print a section title between "=" lines
 cat_section <- function(title) {
   cat("\n", paste(rep("=", 80), collapse = ""), "\n", sep = "")
   cat(title, "\n")
   cat(paste(rep("=", 80), collapse = ""), "\n", sep = "")
 }
 
+# Save a plot as PDF and PNG
 save_plot_bundle <- function(plot_obj, file_base, width = 12, height = 8, dpi = 150) {
   pdf_file <- paste0(file_base, ".pdf")
   png_file <- paste0(file_base, ".png")
@@ -112,6 +120,7 @@ save_plot_bundle <- function(plot_obj, file_base, width = 12, height = 8, dpi = 
   cat(sprintf("Saved plot: %s\n", png_file))
 }
 
+# Write a named vector as a two-column TSV
 write_named_table <- function(named_vector, output_file, value_col = "count") {
   df <- data.frame(
     name = names(named_vector),
@@ -123,6 +132,7 @@ write_named_table <- function(named_vector, output_file, value_col = "count") {
   utils::write.table(df, output_file, sep = "\t", quote = FALSE, row.names = FALSE)
 }
 
+# Write a QC table with the barcodes as the first column (gzipped CSV)
 write_qc_table <- function(df, output_file) {
   export_df <- data.frame(barcode = rownames(df), df, row.names = NULL, check.names = FALSE)
   con <- gzfile(output_file, open = "wt")
@@ -130,6 +140,7 @@ write_qc_table <- function(df, output_file) {
   utils::write.csv(export_df, con, row.names = FALSE)
 }
 
+# Violin and box plot of one QC metric before vs after filtering, with optional threshold lines and log scale
 create_qc_violin <- function(data, y_var, y_label, threshold_low = NULL, threshold_high = NULL,
                              log_scale = FALSE) {
   plot_data <- data %>% dplyr::filter(is.finite(.data[[y_var]]))
@@ -165,6 +176,7 @@ create_qc_violin <- function(data, y_var, y_label, threshold_low = NULL, thresho
   p
 }
 
+# Histogram of one QC metric with optional threshold lines and log scale
 create_histogram <- function(data, x_var, x_label, threshold_low = NULL, threshold_high = NULL,
                              bins = 50, log_scale = FALSE) {
   plot_data <- data %>% dplyr::filter(is.finite(.data[[x_var]]))
@@ -194,6 +206,7 @@ create_histogram <- function(data, x_var, x_label, threshold_low = NULL, thresho
   p
 }
 
+# QC plots before and after filtering: faceted violins, per-metric violins and histograms, and scatter plots
 generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
   if (!requireNamespace("patchwork", quietly = TRUE)) {
     stop("Package 'patchwork' is required for the combined QC panels.")
@@ -209,11 +222,13 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     "percent.mt"
   )
 
+  # Cells kept and removed
   n_cells_before <- nrow(qc_df_before)
   n_cells_after <- nrow(qc_df_after)
   n_removed <- n_cells_before - n_cells_after
   pct_removed <- if (n_cells_before > 0) 100 * n_removed / n_cells_before else 0
 
+  # Long tables of the QC metrics before and after filtering
   qc_long_before <- qc_df_before %>%
     dplyr::select(all_of(qc_metrics)) %>%
     mutate(group = cfg$sample_name) %>%
@@ -226,6 +241,7 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     tidyr::pivot_longer(cols = all_of(qc_metrics), names_to = "metric", values_to = "value")
   qc_long_after$metric <- factor(qc_long_after$metric, levels = qc_metrics)
 
+  # Faceted violins of all metrics before filtering
   facet_violin_before <- ggplot(qc_long_before, aes(x = group, y = value)) +
     geom_violin(fill = "white", color = "black", trim = TRUE, scale = "width") +
     geom_jitter(width = 0.3, size = 0.1, alpha = 0.25) +
@@ -246,6 +262,7 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     )
   save_plot_bundle(facet_violin_before, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_facet_violin_before")))
 
+  # The same after filtering
   facet_violin_after <- ggplot(qc_long_after, aes(x = group, y = value)) +
     geom_violin(fill = "white", color = "black", trim = TRUE, scale = "width") +
     geom_jitter(width = 0.3, size = 0.1, alpha = 0.25) +
@@ -266,11 +283,13 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     )
   save_plot_bundle(facet_violin_after, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_facet_violin_after")))
 
+  # Before and after in one long table
   qc_long_before$status <- "Before"
   qc_long_after$status <- "After"
   qc_long_combined <- dplyr::bind_rows(qc_long_before, qc_long_after)
   qc_long_combined$status <- factor(qc_long_combined$status, levels = c("Before", "After"))
 
+  # Faceted violins of before vs after
   facet_violin_combined <- ggplot(qc_long_combined, aes(x = status, y = value, fill = status)) +
     geom_violin(trim = TRUE, scale = "width", alpha = 0.7) +
     geom_jitter(width = 0.2, size = 0.05, alpha = 0.2) +
@@ -292,12 +311,14 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     )
   save_plot_bundle(facet_violin_combined, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_facet_violin_combined")), width = 13, height = 10)
 
+  # Per-cell QC table before and after filtering
   qc_combined <- dplyr::bind_rows(
     qc_df_before %>% dplyr::select(all_of(qc_metrics), filter_status),
     qc_df_after %>% dplyr::select(all_of(qc_metrics), filter_status)
   )
   qc_combined$filter_status <- factor(qc_combined$filter_status, levels = c("Before Filtering", "After Filtering"))
 
+  # Per-metric violins with the QC thresholds
   violin_plots <- list(
     create_qc_violin(qc_combined, "nCount_RNA", "RNA Counts (nCount_RNA)", cfg$qc_min_count_rna, cfg$qc_max_count_rna, log_scale = TRUE),
     create_qc_violin(qc_combined, "nFeature_RNA", "RNA Features (nFeature_RNA)", cfg$qc_min_features_rna, cfg$qc_max_features_rna),
@@ -320,6 +341,7 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     )
   save_plot_bundle(combined_violin_plot, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_violin_before_after")), width = 14, height = 10)
 
+  # Histograms of the unfiltered metrics with the QC thresholds
   histogram_plots <- list(
     create_histogram(qc_df_before, "nCount_RNA", "RNA Counts", cfg$qc_min_count_rna, cfg$qc_max_count_rna, log_scale = TRUE),
     create_histogram(qc_df_before, "nFeature_RNA", "RNA Features", cfg$qc_min_features_rna, cfg$qc_max_features_rna),
@@ -342,6 +364,7 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     )
   save_plot_bundle(histogram_panel, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_histograms_prefilter")), width = 14, height = 10)
 
+  # Scatter plots of the unfiltered cells with the QC thresholds (cells with zero counts dropped for the log axes)
   scatter_rna_data <- qc_df_before %>% dplyr::filter(nCount_RNA > 0)
   scatter_atac_data <- qc_df_before %>% dplyr::filter(nCount_ATAC > 0)
 
@@ -381,6 +404,7 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
     theme_bw() +
     theme(plot.title = element_text(hjust = 0.5, size = 11))
 
+  # Scatter plots in one panel
   scatter_panel <- patchwork::wrap_plots(list(scatter_rna, scatter_atac, scatter_mt, scatter_nuc), ncol = 2) +
     patchwork::plot_annotation(
       title = sprintf("%s: QC Scatter Plots (Pre-Filter)", cfg$sample_name),
@@ -393,6 +417,7 @@ generate_qc_plots <- function(qc_df_before, qc_df_after, cfg) {
   save_plot_bundle(scatter_panel, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_scatter_prefilter")), width = 14, height = 10)
 }
 
+# Output files of one selected cell type: barcodes, peaks, peak counts and Seurat object
 build_celltype_output_paths <- function(cfg, cell_label_tag) {
   list(
     barcode_file = file.path(cfg$barcode_dir, paste0(cfg$sample_name, "_", cell_label_tag, "_barcodes.txt")),
@@ -402,6 +427,7 @@ build_celltype_output_paths <- function(cfg, cell_label_tag) {
   )
 }
 
+# Pick the cell type labels to keep: the largest type in the annotation column, or the labels given in --cell-label
 choose_cell_labels <- function(seurat_obj_full, cfg) {
   metadata <- seurat_obj_full@meta.data
   selected_column <- cfg$celltype_column
@@ -410,6 +436,7 @@ choose_cell_labels <- function(seurat_obj_full, cfg) {
     stop(sprintf("Cell type column '%s' not found in metadata.", selected_column))
   }
 
+  # Fall back to the ".raw" column when the annotation column is all NA
   annotation_values <- metadata[[selected_column]]
 
   if (all(is.na(annotation_values))) {
@@ -423,6 +450,7 @@ choose_cell_labels <- function(seurat_obj_full, cfg) {
     cat(sprintf("Column '%s' only contained NA labels; using '%s' instead.\n", cfg$celltype_column, selected_column))
   }
 
+  # Cells per label, largest first
   annotation_values <- annotation_values[!is.na(annotation_values)]
   annotation_counts <- sort(table(annotation_values), decreasing = TRUE)
 
@@ -450,6 +478,7 @@ choose_cell_labels <- function(seurat_obj_full, cfg) {
   )
 }
 
+# First candidate column present in a SingleR reference's colData
 find_reference_label_column <- function(ref, candidates) {
   ref_coldata <- as.data.frame(SummarizedExperiment::colData(ref))
 
@@ -462,6 +491,7 @@ find_reference_label_column <- function(ref, candidates) {
   NULL
 }
 
+# Load the SingleR reference (MouseRNAseqData or HPCA) and find its main and fine label columns
 load_annotation_reference <- function(reference_name) {
   reference_name <- tolower(reference_name)
 
@@ -477,6 +507,7 @@ load_annotation_reference <- function(reference_name) {
     stop(sprintf("Unknown annotation reference: %s", reference_name))
   }
 
+  # Fine labels are dropped when they are the same column as the main labels
   main_col <- find_reference_label_column(ref, c("label.main", "label"))
   fine_col <- find_reference_label_column(ref, c("label.fine", "label.main", "label"))
 
@@ -497,6 +528,7 @@ load_annotation_reference <- function(reference_name) {
   )
 }
 
+# Load the requested reference; fall back to HPCA with a warning if it fails
 resolve_annotation_reference <- function(reference_name) {
   tryCatch(
     load_annotation_reference(reference_name),
@@ -518,6 +550,7 @@ resolve_annotation_reference <- function(reference_name) {
   )
 }
 
+# Default settings; each can be overridden with --key=value
 default_config <- list(
   sample_name = "MOUSE_BRAIN",
   project_name = "Mouse_Brain",
@@ -558,6 +591,7 @@ default_config <- list(
   qc_max_nucleosome_signal = 1.0
 )
 
+# Parser of each option from the type of its default
 config_parsers <- lapply(default_config, function(value) {
   if (is.numeric(value)) {
     as.numeric
@@ -568,6 +602,7 @@ config_parsers <- lapply(default_config, function(value) {
   }
 })
 
+# Read the arguments; print the help and stop on --help
 args <- parse_args(commandArgs(trailingOnly = TRUE))
 
 if (isTRUE(args$help)) {
@@ -575,12 +610,14 @@ if (isTRUE(args$help)) {
   quit(save = "no", status = 0)
 }
 
+# Apply the arguments and check the run mode
 cfg <- coerce_config(default_config, args, config_parsers)
 
 if (!cfg$run_mode %in% c("full", "qc_only", "annotate_only")) {
   stop("run_mode must be one of 'full', 'qc_only', or 'annotate_only'.")
 }
 
+# Expand "~" in the input and output paths
 cfg$mtx_file <- path.expand(cfg$mtx_file)
 cfg$features_file <- path.expand(cfg$features_file)
 cfg$barcodes_file <- path.expand(cfg$barcodes_file)
@@ -593,16 +630,19 @@ cfg$annotation_rds <- path.expand(cfg$annotation_rds)
 cfg$qc_filtered_rds <- path.expand(cfg$qc_filtered_rds)
 cfg$selected_celltype_file <- path.expand(cfg$selected_celltype_file)
 
+# Create the output folders
 for (dir_path in c(cfg$qc_plots_dir, cfg$seurat_dir, cfg$peaks_dir, cfg$barcode_dir)) {
   dir.create(dir_path, recursive = TRUE, showWarnings = FALSE)
 }
 
+# Stop if an input file or the fragment index is missing
 for (required_file in c(cfg$mtx_file, cfg$features_file, cfg$barcodes_file, cfg$fragment_path, paste0(cfg$fragment_path, ".tbi"))) {
   if (!file.exists(required_file)) {
     stop(sprintf("Required file not found: %s", required_file))
   }
 }
 
+# Print the settings and save them as a TSV
 cat_section("Run Configuration")
 config_table <- data.frame(
   parameter = names(cfg),
@@ -618,6 +658,7 @@ utils::write.table(
   row.names = FALSE
 )
 
+# Read the 10x matrix and split its rows into genes and peaks by the feature type column
 cat_section("Loading Multiome Data")
 counts_all <- ReadMtx(
   mtx = cfg$mtx_file,
@@ -633,22 +674,26 @@ atac_rows <- which(feature_types %in% c("Peaks", "Peak"))
 if (length(rna_rows) == 0) stop("No RNA features found in features file (check column 3 values)")
 if (length(atac_rows) == 0) stop("No ATAC peak features found in features file (check column 3 values)")
 
+# RNA and ATAC count matrices
 rna_counts <- counts_all[rna_rows, , drop = FALSE]
 atac_counts <- counts_all[atac_rows, , drop = FALSE]
 cat(sprintf("RNA matrix dimensions: %d genes x %d cells\n", nrow(rna_counts), ncol(rna_counts)))
 cat(sprintf("ATAC matrix dimensions: %d peaks x %d cells\n", nrow(atac_counts), ncol(atac_counts)))
 
+# Seurat object with the RNA counts
 seurat_obj <- CreateSeuratObject(
   counts = rna_counts,
   assay = "RNA",
   project = cfg$project_name
 )
 
+# mm10 gene annotation from Ensembl v79 with UCSC chromosome names, standard chromosomes only
 annotations <- GetGRangesFromEnsDb(ensdb = EnsDb.Mmusculus.v79)
 seqlevelsStyle(annotations) <- "UCSC"
 annotations <- keepStandardChromosomes(annotations, pruning.mode = "coarse")
 genome(annotations) <- "mm10"
 
+# ATAC assay from the peak counts and the fragment file
 frags <- CreateFragmentObject(path = cfg$fragment_path, cells = colnames(seurat_obj), validate.fragments = TRUE)
 seurat_obj[["ATAC"]] <- CreateChromatinAssay(
   counts = atac_counts,
@@ -660,6 +705,7 @@ seurat_obj[["ATAC"]] <- CreateChromatinAssay(
 cat(sprintf("Combined Seurat object dimensions: %d features x %d cells\n", nrow(seurat_obj), ncol(seurat_obj)))
 
 cat_section("Computing QC Metrics")
+# Nucleosome signal per cell, and the fragment-length histogram split at the nucleosome-signal cutoff
 DefaultAssay(seurat_obj) <- "ATAC"
 seurat_obj <- NucleosomeSignal(seurat_obj)
 seurat_obj$nucleosome_group <- ifelse(
@@ -670,10 +716,12 @@ seurat_obj$nucleosome_group <- ifelse(
 fragment_hist <- FragmentHistogram(seurat_obj, group.by = "nucleosome_group", region = "chr1-1-10000000")
 save_plot_bundle(fragment_hist, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_fragment_histogram")), width = 12, height = 6)
 
+# TSS enrichment per cell and the percentage of mitochondrial reads
 seurat_obj <- TSSEnrichment(seurat_obj)
 DefaultAssay(seurat_obj) <- "RNA"
 seurat_obj[["percent.mt"]] <- PercentageFeatureSet(seurat_obj, pattern = "^mt-")
 
+# Pass or fail of each QC threshold per cell
 qc_df_before <- seurat_obj@meta.data
 qc_df_before$pass_ncount_rna <- qc_df_before$nCount_RNA >= cfg$qc_min_count_rna & qc_df_before$nCount_RNA <= cfg$qc_max_count_rna
 qc_df_before$pass_nfeature_rna <- qc_df_before$nFeature_RNA >= cfg$qc_min_features_rna & qc_df_before$nFeature_RNA <= cfg$qc_max_features_rna
@@ -684,6 +732,7 @@ qc_df_before$pass_ncount_atac <- qc_df_before$nCount_ATAC >= cfg$qc_min_count_at
 qc_df_before$pass_nfeature_atac <- qc_df_before$nFeature_ATAC >= cfg$qc_min_features_atac & qc_df_before$nFeature_ATAC <= cfg$qc_max_features_atac
 qc_df_before$pass_tss <- qc_df_before$TSS.enrichment >= cfg$qc_min_tss_enrichment
 qc_df_before$pass_nucleosome <- qc_df_before$nucleosome_signal <= cfg$qc_max_nucleosome_signal
+# A cell passes QC when it passes every threshold except nFeature_ATAC
 qc_df_before$passes_qc <- qc_df_before$pass_ncount_rna &
   qc_df_before$pass_nfeature_rna &
   qc_df_before$pass_percent_mt &
@@ -692,6 +741,7 @@ qc_df_before$passes_qc <- qc_df_before$pass_ncount_rna &
   qc_df_before$pass_nucleosome
 qc_df_before$filter_status <- "Before Filtering"
 
+# Cells passing and failing each threshold, saved as a TSV with the per-cell QC table
 qc_filter_summary <- data.frame(
   metric = c(
     "nCount_RNA",
@@ -754,26 +804,31 @@ utils::write.table(
 )
 write_qc_table(qc_df_before, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_metrics_before.csv.gz")))
 
+# Keep the cells that pass QC; stop if none do
 cells_after_qc <- rownames(qc_df_before)[qc_df_before$passes_qc]
 if (length(cells_after_qc) == 0) {
   stop("No cells passed QC. Please relax the thresholds and rerun.")
 }
 
 seurat_obj_full <- subset(seurat_obj, cells = cells_after_qc)
+# Per-cell QC table after filtering
 qc_df_after <- seurat_obj_full@meta.data
 qc_df_after$filter_status <- "After Filtering"
 write_qc_table(qc_df_after, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_qc_metrics_after.csv.gz")))
 
+# Print the cells kept and removed
 cat(sprintf("Cells before QC: %d\n", nrow(qc_df_before)))
 cat(sprintf("Cells after QC:  %d\n", nrow(qc_df_after)))
 cat(sprintf("Cells removed:   %d (%.1f%%)\n", nrow(qc_df_before) - nrow(qc_df_after),
             100 * (nrow(qc_df_before) - nrow(qc_df_after)) / nrow(qc_df_before)))
 
 cat_section("Saving QC Plots")
+# Save the QC plots and the QC-filtered object
 generate_qc_plots(qc_df_before, qc_df_after, cfg)
 saveRDS(seurat_obj_full, cfg$qc_filtered_rds)
 cat(sprintf("Saved QC-filtered object: %s\n", cfg$qc_filtered_rds))
 
+# qc_only mode stops here
 if (cfg$run_mode == "qc_only") {
   cat_section("QC-Only Mode Complete")
   cat("QC plots and filtered object were generated.\n")
@@ -782,29 +837,35 @@ if (cfg$run_mode == "qc_only") {
 }
 
 cat_section("RNA Normalization and Clustering")
+# Log-normalize, find the variable genes, scale all genes and run PCA
 DefaultAssay(seurat_obj_full) <- "RNA"
 seurat_obj_full <- NormalizeData(seurat_obj_full)
 seurat_obj_full <- FindVariableFeatures(seurat_obj_full, selection.method = "vst", nfeatures = cfg$n_variable_features)
 seurat_obj_full <- ScaleData(seurat_obj_full, features = rownames(seurat_obj_full))
 seurat_obj_full <- RunPCA(seurat_obj_full, features = VariableFeatures(seurat_obj_full), npcs = cfg$n_pcs)
 
+# Elbow plot of the PCs
 elbow_plot <- ElbowPlot(seurat_obj_full, ndims = min(cfg$n_pcs, 30))
 save_plot_bundle(elbow_plot, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_elbow_plot")), width = 8, height = 5)
 
+# Neighbors, clusters and UMAP on the first cluster_dims PCs
 available_pcs <- ncol(Embeddings(seurat_obj_full, reduction = "pca"))
 dims_to_use <- seq_len(min(cfg$cluster_dims, available_pcs))
 seurat_obj_full <- FindNeighbors(seurat_obj_full, dims = dims_to_use)
 seurat_obj_full <- FindClusters(seurat_obj_full, resolution = cfg$cluster_resolution)
 seurat_obj_full <- RunUMAP(seurat_obj_full, dims = dims_to_use, verbose = FALSE)
 
+# Cells per cluster
 cluster_sizes <- table(seurat_obj_full$seurat_clusters)
 print(cluster_sizes)
 write_named_table(cluster_sizes, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_cluster_sizes.tsv")), value_col = "cell_count")
 
+# UMAP colored by cluster
 cluster_plot <- DimPlot(seurat_obj_full, reduction = "umap", label = TRUE, repel = TRUE, label.size = 4)
 save_plot_bundle(cluster_plot, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_umap_clusters")), width = 9, height = 7)
 
 cat_section("Marker Detection")
+# Positive markers of each cluster, saved as a TSV
 all_markers <- FindAllMarkers(
   seurat_obj_full,
   only.pos = TRUE,
@@ -819,6 +880,7 @@ utils::write.table(
   row.names = FALSE
 )
 
+# Top 3 markers per cluster by log2 fold change
 top3_markers <- all_markers %>%
   group_by(cluster) %>%
   slice_max(order_by = avg_log2FC, n = 3, with_ties = FALSE) %>%
@@ -832,9 +894,11 @@ utils::write.table(
 )
 
 cat_section("Cell Type Annotation")
+# Load the SingleR reference and convert the object to a SingleCellExperiment
 annotation_ref <- resolve_annotation_reference(cfg$annotation_reference)
 cat(sprintf("Using annotation reference: %s\n", annotation_ref$display_name))
 sce <- as.SingleCellExperiment(seurat_obj_full)
+# SingleR main labels on the log-normalized data
 main_labels <- SummarizedExperiment::colData(annotation_ref$ref)[[annotation_ref$main_col]]
 reference_main <- SingleR(
   test = sce,
@@ -843,11 +907,13 @@ reference_main <- SingleR(
   labels = main_labels
 )
 
+# Store raw and pruned labels, under reference.* and under the reference's own prefix
 seurat_obj_full$reference.main.raw <- reference_main$labels
 seurat_obj_full$reference.main <- reference_main$pruned.labels
 seurat_obj_full[[paste0(annotation_ref$source_key, ".main.raw")]] <- reference_main$labels
 seurat_obj_full[[paste0(annotation_ref$source_key, ".main")]] <- reference_main$pruned.labels
 
+# The same for the fine labels when the reference has them
 if (!is.null(annotation_ref$fine_col)) {
   fine_labels <- SummarizedExperiment::colData(annotation_ref$ref)[[annotation_ref$fine_col]]
   reference_fine <- SingleR(
@@ -865,16 +931,19 @@ if (!is.null(annotation_ref$fine_col)) {
   cat("No fine-grained label column found for this reference.\n")
 }
 
+# Labels to keep, their counts and the column they come from
 annotation_info <- choose_cell_labels(seurat_obj_full, cfg)
 annotation_counts <- annotation_info$annotation_counts
 selected_labels <- annotation_info$selected_labels
 active_celltype_column <- annotation_info$selected_column
 selected_label_tag <- safe_label(paste(selected_labels, collapse = "_"))
 
+# Save the label counts and the selected labels
 write_named_table(annotation_counts, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_", safe_label(active_celltype_column), "_annotation_counts.tsv")), value_col = "cell_count")
 writeLines(selected_labels, cfg$selected_celltype_file)
 cat(sprintf("Saved selected cell type label(s): %s\n", cfg$selected_celltype_file))
 
+# UMAP colored by the selected label column, cells with a label only
 annotation_cells <- rownames(seurat_obj_full@meta.data)[!is.na(seurat_obj_full@meta.data[[active_celltype_column]])]
 if (length(annotation_cells) > 0) {
   annotated_plot_obj <- subset(seurat_obj_full, cells = annotation_cells)
@@ -882,9 +951,11 @@ if (length(annotation_cells) > 0) {
   save_plot_bundle(annotation_plot, file.path(cfg$qc_plots_dir, paste0(cfg$sample_name, "_umap_", safe_label(active_celltype_column))), width = 10, height = 8)
 }
 
+# Save the annotated object
 saveRDS(seurat_obj_full, cfg$annotation_rds)
 cat(sprintf("Saved annotated Seurat object: %s\n", cfg$annotation_rds))
 
+# annotate_only mode stops here
 if (cfg$run_mode == "annotate_only") {
   cat_section("Annotation-Only Mode Complete")
   cat(sprintf("Selected cell type from %s: %s\n", active_celltype_column, paste(selected_labels, collapse = ", ")))
@@ -894,31 +965,37 @@ if (cfg$run_mode == "annotate_only") {
 }
 
 cat_section("Cell Type Subsetting")
+# Output paths of the selected cell type, and a file with the path of its object
 output_paths <- build_celltype_output_paths(cfg, selected_label_tag)
 writeLines(unname(output_paths$subset_rds), con = file.path(cfg$seurat_dir, paste0(cfg$sample_name, "_selected_subset_path.txt")))
 
+# Barcodes of the selected cell type, saved one per line
 hcells_barcodes <- rownames(seurat_obj_full@meta.data)[seurat_obj_full@meta.data[[active_celltype_column]] %in% selected_labels]
 cat(sprintf("Cells matching %s in %s: %d\n", paste(selected_labels, collapse = ", "), active_celltype_column, length(hcells_barcodes)))
 
 write.table(hcells_barcodes, file = output_paths$barcode_file, quote = FALSE, row.names = FALSE, col.names = FALSE)
 cat(sprintf("Saved barcode list: %s\n", output_paths$barcode_file))
 
+# Join the RNA layers and keep the selected cells present in the counts
 seurat_obj <- seurat_obj_full
 seurat_obj[["RNA"]] <- JoinLayers(seurat_obj[["RNA"]])
 raw_counts <- GetAssayData(seurat_obj, assay = "RNA", layer = "counts")
 valid_cells <- intersect(colnames(raw_counts), hcells_barcodes)
 cat(sprintf("Valid cells after RNA layer join: %d\n", length(valid_cells)))
 
+# Stop if no cell is left
 if (length(valid_cells) == 0) {
   stop("No valid cells were found for the requested cell label(s).")
 }
 
+# New Seurat object with the RNA counts and metadata of those cells
 subset_counts <- raw_counts[, valid_cells]
 seurat_subset <- CreateSeuratObject(
   counts = subset_counts,
   meta.data = seurat_obj@meta.data[valid_cells, , drop = FALSE]
 )
 
+# ATAC assay of those cells with their fragments; add the gene annotation if it is missing
 raw_atac <- GetAssayData(seurat_obj, assay = "ATAC", layer = "counts")
 subset_atac <- raw_atac[, valid_cells]
 frags_subset <- CreateFragmentObject(path = cfg$fragment_path, cells = valid_cells, validate.fragments = TRUE)
@@ -936,6 +1013,7 @@ if (length(Annotation(chrom_assay)) == 0) {
 seurat_subset[["ATAC"]] <- chrom_assay
 cat(sprintf("Subset Seurat object dimensions: %d features x %d cells\n", nrow(seurat_subset), ncol(seurat_subset)))
 
+# Call peaks on the selected cells with MACS2
 cat_section("Peak Calling")
 cat(sprintf("Using MACS2 effective genome size: %.3g\n", cfg$peak_calling_genome_size))
 peaks_subset <- CallPeaks(
@@ -947,6 +1025,7 @@ peaks_subset <- CallPeaks(
   effective.genome.size = cfg$peak_calling_genome_size
 )
 
+# Keep standard chromosomes; drop blacklist regions when a blacklist_mm10_unified object exists
 peaks_subset <- keepStandardChromosomes(peaks_subset, pruning.mode = "coarse")
 if (exists("blacklist_mm10_unified")) {
   peaks_subset <- subsetByOverlaps(peaks_subset, blacklist_mm10_unified, invert = TRUE)
@@ -956,6 +1035,7 @@ if (exists("blacklist_mm10_unified")) {
 saveRDS(peaks_subset, output_paths$peaks_rds)
 cat(sprintf("Saved called peaks: %s\n", output_paths$peaks_rds))
 
+# Count fragments in the new peaks
 frag <- Fragments(seurat_subset[["ATAC"]])[[1]]
 peak_counts <- FeatureMatrix(
   fragments = frag,
@@ -965,6 +1045,7 @@ peak_counts <- FeatureMatrix(
 saveRDS(peak_counts, output_paths$peak_counts_rds)
 cat(sprintf("Saved peak count matrix: %s\n", output_paths$peak_counts_rds))
 
+# Replace the ATAC assay with the new peak counts
 seurat_subset[["ATAC"]] <- CreateChromatinAssay(
   counts = peak_counts,
   fragments = frag,
@@ -976,6 +1057,7 @@ if (length(Annotation(seurat_subset[["ATAC"]])) == 0) {
 DefaultAssay(seurat_subset) <- "ATAC"
 
 cat_section("Filtering Low-Expression Genes")
+# Keep genes detected in at least gene_frac_threshold of the cells
 DefaultAssay(seurat_subset) <- "RNA"
 num_cells <- ncol(seurat_subset)
 gene_counts <- GetAssayData(seurat_subset, assay = "RNA", layer = "counts")
@@ -984,15 +1066,18 @@ genes_keep <- names(gene_frac[gene_frac >= cfg$gene_frac_threshold])
 n_genes_before <- nrow(seurat_subset[["RNA"]])
 seurat_subset[["RNA"]] <- subset(seurat_subset[["RNA"]], features = genes_keep)
 n_genes_after <- nrow(seurat_subset[["RNA"]])
+# Print the genes kept and removed
 cat(sprintf("Gene filter threshold: >= %.2f of filtered cells\n", cfg$gene_frac_threshold))
 cat(sprintf("Genes before: %d\n", n_genes_before))
 cat(sprintf("Genes after:  %d\n", n_genes_after))
 cat(sprintf("Genes removed: %d (%.1f%%)\n", n_genes_before - n_genes_after, 100 * (n_genes_before - n_genes_after) / n_genes_before))
 
+# Save the final object
 saveRDS(seurat_subset, output_paths$subset_rds)
 cat(sprintf("Saved final subset object: %s\n", output_paths$subset_rds))
 
 cat_section("Final Save Verification")
+# Reload the saved object and check that the ATAC gene annotation was kept
 cat(sprintf("Annotation before save: %d\n", length(Annotation(seurat_subset[["ATAC"]]))))
 kidney_check <- readRDS(output_paths$subset_rds)
 cat(sprintf("Annotation after reload: %d\n", length(Annotation(kidney_check[["ATAC"]]))))

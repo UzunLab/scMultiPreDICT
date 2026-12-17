@@ -13,7 +13,9 @@
 #SBATCH --time=12:00:00
 #SBATCH --output=%x_%j.log
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Submit folder, raw ENCODE folder, data root, preparation folder and Python
 P="$SLURM_SUBMIT_DIR"
 HUMAN="${SCMP_ENCODE_RAW_DIR:?Set SCMP_ENCODE_RAW_DIR}"
 ROOT="${SCMP_DATA_ROOT:?Set SCMP_DATA_ROOT}"
@@ -21,6 +23,7 @@ PREP="${SCMP_RESULTS_ROOT:?Set SCMP_RESULTS_ROOT}/DATASET_PREP_2026-11-06"
 PY="${PYTHON:-python}"
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
 
+# Tissue key from the first argument
 TISSUE=$1
 # Source library, own data folder and atlas folder of the tissue
 case "$TISSUE" in
@@ -47,4 +50,5 @@ if [ ! -f "$ROOT/REFERENCES/$ATLAS/subset_500_per_label/labels.tsv" ]; then
   "$PY" "$P/08_heart_reference_export.py" "$TISSUE"
 fi
 
+# Run the R step with this script's arguments
 Rscript "$P/10_heart_source.R" "$@"

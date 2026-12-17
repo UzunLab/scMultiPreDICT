@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_000: Convert GEO-deposited 10x Multiome .h5 to MTX triplet
+# Step 00: Convert GEO-deposited 10x Multiome .h5 to MTX triplet
 # ============================================================================
 # GEO uploaders sometimes deposit the cellranger-arc `filtered_feature_bc_matrix.h5`
 # instead of the raw MTX/features/barcodes files. Step_031 (01_quality_control.R)
@@ -44,6 +44,7 @@ suppressPackageStartupMessages({
 # ----------------------------------------------------------------------------
 # CLI
 # ----------------------------------------------------------------------------
+# Options of the single-dataset and manifest modes
 option_list <- list(
   make_option("--h5", type = "character", default = NULL,
               help = "Path to filtered_feature_bc_matrix.h5 (single-dataset mode)"),
@@ -58,8 +59,10 @@ option_list <- list(
   make_option("--row", type = "integer", default = NULL,
               help = "1-indexed row of --manifest to process (omit to process all rows)")
 )
+# Read the options
 opt <- parse_args(OptionParser(option_list = option_list))
 
+# Exactly one mode; single-dataset mode also needs --outdir
 single_mode_given <- !is.null(opt$h5)
 manifest_mode_given <- !is.null(opt$manifest)
 
@@ -73,8 +76,10 @@ if (single_mode_given && is.null(opt$outdir)) {
 # ----------------------------------------------------------------------------
 # CORE CONVERSION (one dataset in, MTX triplet out)
 # ----------------------------------------------------------------------------
+# Convert one h5 to an MTX triplet and stage its fragments and index in outdir
 convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index = NA, outdir) {
 
+  # Create the output folder and print the sample
   dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
 
   cat("\n")
@@ -106,6 +111,7 @@ convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index
   # Signac's CreateChromatinAssay(sep = c(":", "-")) expects.
   h5_data <- Read10X_h5(h5, use.names = TRUE)
 
+  # Stop unless the h5 holds separate matrices per feature type
   if (!is.list(h5_data)) {
     stop(sprintf(
       "[%s] h5 file only contains a single matrix (no feature-type split found). ",
@@ -113,9 +119,11 @@ convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index
       "This does not look like a joint cellranger-arc multiome h5 - check the file.")
   }
 
+  # Feature types in the h5
   feature_types <- names(h5_data)
   cat(sprintf("Feature types found in h5: %s\n", paste(feature_types, collapse = ", ")))
 
+  # Stop unless there is exactly one Gene Expression and one Peaks matrix
   rna_key <- feature_types[grepl("^Gene Expression$", feature_types, ignore.case = TRUE)]
   atac_key <- feature_types[grepl("^Peaks$", feature_types, ignore.case = TRUE)]
 
@@ -125,6 +133,7 @@ convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index
       sample_name, paste(feature_types, collapse = ", ")))
   }
 
+  # RNA and ATAC counts
   rna_counts <- h5_data[[rna_key]]
   atac_counts <- h5_data[[atac_key]]
 
@@ -143,8 +152,10 @@ convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index
   # -- BUILD COMBINED MATRIX + FEATURES TABLE ----------------------------------
   cat("\nAssembling combined matrix + features table...\n")
 
+  # Genes then peaks in one matrix
   combined_counts <- rbind(rna_counts, atac_counts)
 
+  # Features table: ID, name and feature type of each row
   features_df <- data.frame(
     id   = rownames(combined_counts),
     name = rownames(combined_counts),
@@ -159,10 +170,12 @@ convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index
   # -- WRITE MTX TRIPLET (gzipped - Seurat::ReadMtx() reads .gz natively) -----
   cat("\nWriting MTX triplet...\n")
 
+  # Output paths
   barcodes_path <- file.path(outdir, "barcodes.tsv.gz")
   features_path <- file.path(outdir, "features.tsv.gz")
   matrix_path   <- file.path(outdir, "matrix.mtx.gz")
 
+  # Write the barcodes and the features table
   write.table(colnames(combined_counts), gzfile(barcodes_path),
               sep = "\t", row.names = FALSE, col.names = FALSE, quote = FALSE)
   cat(sprintf("  Saved: %s\n", barcodes_path))
@@ -180,6 +193,7 @@ convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index
   cat(sprintf("  Saved: %s\n", matrix_path))
 
   # -- FRAGMENTS: NO CONVERSION NEEDED -----------------------------------------
+  # Link the fragments file into outdir and copy its index as <fragments>.tbi
   if (!is.na(fragments) && nzchar(fragments)) {
     cat("\nStaging fragments file (no format conversion required)...\n")
 
@@ -215,6 +229,7 @@ convert_one_dataset <- function(sample_name, h5, fragments = NA, fragments_index
         "INPUT_FRAGMENTS directly at the original atac_fragments.tsv.gz if needed.\n")
   }
 
+  # Print the config.R lines that point at the outputs
   cat(sprintf("\n[%s] DONE\n", sample_name))
   cat("Set in this dataset's config.R:\n")
   cat(sprintf('  INPUT_MTX       <- "%s"\n', matrix_path))
@@ -235,6 +250,7 @@ cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 000: Convert GEO h5 -> MTX triplet\n")
 cat("=", rep("=", 70), "\n\n", sep = "")
 
+# Single-dataset mode: one conversion with the sample named after outdir
 if (single_mode_given) {
 
   convert_one_dataset(
@@ -247,6 +263,7 @@ if (single_mode_given) {
 
 } else {
 
+  # Manifest mode: stop if a required column is missing
   manifest <- read.csv(opt$manifest, stringsAsFactors = FALSE)
   required_cols <- c("sample_name", "h5", "outdir")
   missing_cols <- setdiff(required_cols, colnames(manifest))
@@ -258,6 +275,7 @@ if (single_mode_given) {
     if (!opt_col %in% colnames(manifest)) manifest[[opt_col]] <- NA
   }
 
+  # Rows to process: the --row row (stop if out of range), else all rows
   if (!is.null(opt$row)) {
     if (opt$row < 1 || opt$row > nrow(manifest)) {
       stop(sprintf("--row %d is out of range (manifest has %d rows)", opt$row, nrow(manifest)))
@@ -269,6 +287,7 @@ if (single_mode_given) {
 
   cat(sprintf("Manifest: %s (%d row(s) to process)\n", opt$manifest, length(rows_to_run)))
 
+  # Convert each row; record the failures and continue
   failures <- character(0)
   for (i in rows_to_run) {
     r <- manifest[i, ]
@@ -288,6 +307,7 @@ if (single_mode_given) {
     if (!isTRUE(result)) failures <- c(failures, r$sample_name)
   }
 
+  # Exit with status 1 when a row failed
   if (length(failures) > 0) {
     cat(sprintf("\n%d of %d dataset(s) failed: %s\n",
                 length(failures), length(rows_to_run), paste(failures, collapse = ", ")))

@@ -1,7 +1,7 @@
 # Final Supplementary Figures S1-S31, each one page at printed size (300 dpi): the plot objects of the drawing scripts (saved with
 # SCMP_PLOT_RDS, see save_panel_to) in the supplementary style (plain titles and strips, text >= 7 pt), assembled with
 # bold panel letters. S1, S2, S17 and S28 are copied from 01_data_qc/02_figS_qc.R and 01_data_qc/03_figS_umaps.R.
-#   S1 QC, internal tissues (01_data_qc/02_figS_qc.R)       S2 UMAPs, internal tissues (01_data_qc/03_figS_umaps.R)
+#   S1 QC, main-analysis tissues (01_data_qc/02_figS_qc.R)  S2 UMAPs, main-analysis tissues (01_data_qc/03_figS_umaps.R)
 #   S3 RNA only, each cell type, all models (02_main_benchmark/04_fig2_rna_only.R)
 #   S4 RNA only, R2 and RMSE (02_main_benchmark/15_r2_rmse.R)
 #   S5 cell-type and whole-tissue models on the same cells: a RNA only, b ATAC only, c RNA + ATAC
@@ -17,7 +17,7 @@
 #   S14 peaks minus bins per gene (02_main_benchmark/06_fig3_atac_only.R)
 #   S15 whole-tissue ATAC models evaluated within cell types (02_main_benchmark/06_fig3_atac_only.R)
 #   S16 peaks per gene and performance by number of peaks (02_main_benchmark/12_peaks_per_gene.R)
-#   S17 QC, time-course and cross-sample samples (01_data_qc/02_figS_qc.R)
+#   S17 QC, developmental-stage and cross-sample samples (01_data_qc/02_figS_qc.R)
 #   S18 cross-sample, all models per feature set; S19 change on the other sample (03_cross_sample/01_fig5_cross_sample.R)
 #   S20 shared predictors, all cell types (04_feature_importance/11_figS_shared_predictors.R)
 #   S21 Reactome, GO and Hallmark enrichment of frequent predictors (04_feature_importance/09_msigdb_frequent_predictors.R,
@@ -37,6 +37,7 @@
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "figure_utils.R"))
 suppressPackageStartupMessages(library(patchwork))
 
+# Plot objects folder; output folder
 OBJ_DIR <- file.path(FIG_ROOT, "tables", "plot_objects")
 FINAL_DIR <- file.path(FIG_ROOT, "figures", "supplementary", "final")
 dir.create(FINAL_DIR, recursive = TRUE, showWarnings = FALSE)
@@ -74,13 +75,17 @@ restyle <- function(p) {
     p + plot_annotation(theme = theme(plot.title = element_text(face = "plain", size = 8, hjust = 0.5)))
   } else if (inherits(p, "ggplot")) fix_text(p) + SUPP_THEME else p
 }
+# Saved plot object, restyled
 obj <- function(name) restyle(readRDS(file.path(OBJ_DIR, paste0(name, ".rds")))$plot)
+# Bold panel letters A, B, ...
 lettered <- function(p) p + plot_annotation(tag_levels = "A") & TAG_THEME
+# Page S<n> saved at w x h mm, 300 dpi; a finished page (PDF and PNG) copied as S<n>
 save_supp <- function(p, n, w, h) save_panel_to(p, FINAL_DIR, sprintf("Supplementary_Figure_S%d", n), w, h, dpi = 300)
 copy_supp <- function(dir, name, n) for (ext in c("pdf", "png"))
   file.copy(file.path(dir, paste0(name, ".", ext)), file.path(FINAL_DIR, sprintf("Supplementary_Figure_S%d.%s", n, ext)), overwrite = TRUE)
 # x-axis labels removed (panels stacked above one with the same columns)
 no_x <- theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(), axis.title.x = element_blank())
+# Shared y-axis title
 Y_SPEARMAN <- "Spearman correlation per gene"
 # Reactome and Hallmark set names: first letter capitalised, abbreviations restored, wrapped at 45 characters
 nice_term <- function(x) {
@@ -138,6 +143,7 @@ save_supp(lettered((obj("suppfig_sensitivity_hvg") + labs(title = NULL) + theme(
 save_supp(obj("figS_rna_tissue_eta2") + labs(title = "Whole tissues: cell-type variation",
                                              y = "Spearman correlation per gene\n(random forest)"), 8, 180, 65)
 # S9: sequencing depth (cell types get two thirds of the width)
+# Repelled labels spread further apart (more padding, force and iterations)
 spread_labels <- function(p) {
   for (i in seq_along(p$layers)) if (inherits(p$layers[[i]]$geom, "GeomTextRepel")) {
     p$layers[[i]]$geom_params$box.padding <- grid::unit(0.45, "lines")
@@ -150,6 +156,7 @@ spread_labels <- function(p) {
 y_depth <- labs(y = "Median Spearman correlation\n(random forest)")
 save_supp(lettered(spread_labels(obj("figS_rna_celltype_depth") + y_depth) | spread_labels(obj("figS_rna_tissue_depth") + y_depth)) +
             plot_layout(guides = "collect", widths = c(2, 1)) & theme(legend.position = "top"), 9, 180, 95)
+# S10: ATAC only, model ranks
 save_supp(obj("figS_atac_model_rank_summary") + labs(title = "Model rank across samples (ATAC only)"), 10, 180, 75)
 # S11: ATAC only, each cell type
 save_supp(obj("figS_atac_each_celltype_all_models") +
@@ -208,6 +215,7 @@ p26 <- obj("figS_motifs_3_per_tissue")
 save_supp(p26, 26, 180, 110)
 # S27: HOMER known motifs against the other peaks of the same windows, colours as S26
 p27 <- obj("figS_homer_top_peaks_local") + labs(title = "Known motifs in the top ATAC predictor peaks (local background)", caption = NULL)
+# S26 colour and fill scales copied into S27, keeping S27's title and limits
 for (a in c("colour", "fill")) {
   s26 <- p26$scales$get_scales(a); s27 <- p27$scales$get_scales(a)
   if (!is.null(s26) && !is.null(s27)) { s <- s26$clone(); s$name <- s27$name; s$limits <- s27$limits; p27 <- p27 + s }
@@ -226,7 +234,9 @@ scc <- read.csv(file.path(FIG_ROOT, "tables", "main", "fig8_source_data.csv"), c
   group_by(Gene) %>% dplyr::filter(n_distinct(Sample_id) == 4) %>%
   group_by(Gene, Group) %>% summarise(Spearman = mean(`RNA only`), .groups = "drop") %>%
   tidyr::pivot_wider(names_from = Group, values_from = Spearman)
+# Mean RNA-only score per gene in tumors (CA5, CA8) and normal mucosa (HC1, HC2), genes in all four samples; their correlation
 rho <- cor(scc$Tumor, scc$Normal, method = "spearman")
+# Diagonal, genes, labels of the 8 largest differences, gene count and correlation
 save_supp(ggplot(scc, aes(Normal, Tumor)) +
             geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = INK_MUTED, linewidth = 0.3) +
             geom_point(size = 1.1, alpha = 0.8, colour = FEATURE_ARM_COLOURS[["RNA only"]]) +
@@ -240,6 +250,7 @@ save_supp(ggplot(scc, aes(Normal, Tumor)) +
             theme_template(8) + SUPP_THEME, 30, 90, 90)
 # S31: druggable predictors per sample, legend labels as Figure 8
 p <- obj("figS_cancer_druggable_predictors")
+# Fill scale copied with the shorter legend labels
 s <- p$scales$get_scales("fill")$clone()
 s$labels <- c(`Anti-cancer drug target` = "Cancer drug target", `Other approved drug` = "Other drug target")
 p <- p + s

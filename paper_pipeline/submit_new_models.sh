@@ -2,8 +2,10 @@
 # Submit XGBoost and/or the PyTorch export, MLP and ResNet jobs.
 # The existing feature-extraction output must already be present.
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Repository root (this script's folder) and the defaults of the options
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARM=""
 SETTINGS_FILE=""
@@ -24,6 +26,7 @@ ENV_OVERRIDE_RESNET_PARAM_LABEL="${RESNET_PARAM_LABEL:-}"
 ENV_OVERRIDE_RESNET_ARGS="${RESNET_ARGS:-}"
 ENV_OVERRIDE_PYTORCH_REQUIRE_GPU="${PYTORCH_REQUIRE_GPU:-}"
 
+# Print the usage
 usage() {
     cat <<'EOF'
 Usage: ./submit_new_models.sh --arm ARM [OPTIONS]
@@ -59,6 +62,7 @@ Examples:
 EOF
 }
 
+# Read each option and its value
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --arm) ARM="${2:-}"; shift 2 ;;
@@ -75,11 +79,13 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+# Stop unless the arm is combined, rna_only or atac_only
 case "$ARM" in
     combined|rna_only|atac_only) ;;
     *) echo "ERROR: --arm must be combined, rna_only, or atac_only."; exit 1 ;;
 esac
 
+# Arm folder and its settings file (--settings overrides it); stop if the file is missing, else load it
 PIPELINE_DIR="${SCRIPT_DIR}/${ARM}"
 if [ -z "$SETTINGS_FILE" ]; then
     SETTINGS_FILE="${PIPELINE_DIR}/submit_settings.sh"
@@ -99,9 +105,11 @@ source "$SETTINGS_FILE"
 [ -n "$ENV_OVERRIDE_RESNET_ARGS" ] && RESNET_ARGS="$ENV_OVERRIDE_RESNET_ARGS"
 [ -n "$ENV_OVERRIDE_PYTORCH_REQUIRE_GPU" ] && PYTORCH_REQUIRE_GPU="$ENV_OVERRIDE_PYTORCH_REQUIRE_GPU"
 
+# Lowercase and trim the model list and gene set
 MODELS="$(echo "$MODELS" | tr '[:upper:]' '[:lower:]' | xargs)"
 GENE_SET_OVERRIDE="$(echo "$GENE_SET_OVERRIDE" | xargs)"
 
+# Map HVG, Random_genes and both to their labels; other gene sets must be path-safe
 if [ -n "$GENE_SET_OVERRIDE" ]; then
     case "$(echo "$GENE_SET_OVERRIDE" | tr '[:upper:]' '[:lower:]')" in
         hvg) GENE_SET_OVERRIDE="HVG" ;;
@@ -116,6 +124,7 @@ if [ -n "$GENE_SET_OVERRIDE" ]; then
     esac
 fi
 
+# Which jobs to run; MLP and ResNet also need the export
 RUN_XGBOOST=false
 RUN_EXPORT=false
 RUN_MLP=false
@@ -141,15 +150,18 @@ else
     done
 fi
 
+# Skip the export when reusing an existing one
 if $USE_EXISTING_EXPORT; then
     RUN_EXPORT=false
 fi
 
+# Stop if nothing was selected
 if ! $RUN_XGBOOST && ! $RUN_EXPORT && ! $RUN_MLP && ! $RUN_RESNET; then
     echo "ERROR: No models selected."
     exit 1
 fi
 
+# Gene chunks must be a positive integer; note when no PyTorch model uses them
 if ! [[ "$GENE_CHUNKS" =~ ^[0-9]+$ ]] || [ "$GENE_CHUNKS" -lt 1 ]; then
     echo "ERROR: --gene-chunks must be a positive integer."
     exit 1
@@ -158,6 +170,7 @@ if [ "$GENE_CHUNKS" -gt 1 ] && ! $RUN_MLP && ! $RUN_RESNET; then
     echo "NOTE: --gene-chunks only affects PyTorch model jobs; no such model selected."
 fi
 
+# Stop if a required setting is missing; MLP and ResNet also need a GPU partition and Python environment
 for var in PARTITION CONDA_ENV_R CONFIGS_DIR LOG_BASE_DIR; do
     if [ -z "${!var:-}" ]; then
         echo "ERROR: $var is not set in $SETTINGS_FILE"
@@ -173,6 +186,7 @@ if $RUN_MLP || $RUN_RESNET; then
     done
 fi
 
+# Resources, model labels and model options; settings override these defaults
 XGB_CPUS="${XGB_CPUS:-16}"
 XGB_MEM="${XGB_MEM:-64G}"
 XGB_TIME="${XGB_TIME:-12:00:00}"
@@ -195,11 +209,13 @@ PYTORCH_AGGREGATE_CPUS="${PYTORCH_AGGREGATE_CPUS:-2}"
 PYTORCH_AGGREGATE_MEM="${PYTORCH_AGGREGATE_MEM:-16G}"
 PYTORCH_AGGREGATE_TIME="${PYTORCH_AGGREGATE_TIME:-02:00:00}"
 
+# Stop if the configs folder is missing
 if [ ! -d "$CONFIGS_DIR" ]; then
     echo "ERROR: Config directory not found: $CONFIGS_DIR"
     exit 1
 fi
 
+# Configs of the named samples, or every config under CONFIGS_DIR
 CONFIG_FILES=()
 if [ -n "$SPECIFIC_DATASETS" ]; then
     IFS=',' read -r -a datasets <<< "$SPECIFIC_DATASETS"
@@ -217,11 +233,13 @@ else
     shopt -u nullglob
 fi
 
+# Stop if no config was found
 if [ "${#CONFIG_FILES[@]}" -eq 0 ]; then
     echo "ERROR: No dataset configs found under $CONFIGS_DIR"
     exit 1
 fi
 
+# Submit one job of run_new_model.sbatch and print its job ID (or a placeholder on a dry run)
 submit_job() {
     local label="$1"
     local partition="$2"
@@ -233,6 +251,7 @@ submit_job() {
     local export_values="$8"
     local log_dir="$9"
 
+    # sbatch options, with GPUs and an afterok dependency when given
     local args=(
         --parsable
         --job-name="${label}"
@@ -254,12 +273,14 @@ submit_job() {
     fi
     args+=("${SCRIPT_DIR}/shared/slurm/run_new_model.sbatch")
 
+    # On a dry run, print the command and return a placeholder ID
     if $DRY_RUN; then
         echo "    [DRY RUN] sbatch ${args[*]}" >&2
         echo "DRY_${label}"
         return
     fi
 
+    # Submit; stop if sbatch failed or returned no numeric job ID
     local output
     if ! output=$(sbatch "${args[@]}" 2>&1); then
         echo "ERROR: Failed to submit $label: $output" >&2
@@ -275,11 +296,13 @@ submit_job() {
 }
 
 
+# Join job IDs with ":" for a dependency list
 join_job_ids() {
     local IFS=:
     echo "$*"
 }
 
+# Submit an MLP or ResNet job, or one job per gene chunk plus an aggregation job that waits for all chunks
 submit_pytorch_model_jobs() {
     local model="$1"
     local dataset="$2"
@@ -293,12 +316,14 @@ submit_pytorch_model_jobs() {
     local extra_args="${10}"
     local log_dir="${11}"
 
+    # No chunks: a single job
     if [ "$GENE_CHUNKS" -le 1 ]; then
         local model_export="${common_export_values},CONDA_ENV_PYTHON=${CONDA_ENV_PYTHON},MODEL_NAME=${model},MODEL_PARAM_LABEL=${param_label},MODEL_REQUIRE_GPU=${PYTORCH_REQUIRE_GPU},MODEL_ARGS=${extra_args}"
         submit_job "${model}_${dataset}" "$GPU_PARTITION" "$cpus" "$mem" "$time_limit" "$gpus" "$dependency" "$model_export" "$log_dir"
         return
     fi
 
+    # One job per chunk, each given its chunk index
     local chunk_jobs=()
     local chunk label chunk_export chunk_job chunk_tag
     for chunk in $(seq 1 "$GENE_CHUNKS"); do
@@ -309,6 +334,7 @@ submit_pytorch_model_jobs() {
         chunk_jobs+=("$chunk_job")
     done
 
+    # Aggregation job after every chunk job succeeds
     local aggregate_dependency
     aggregate_dependency=$(join_job_ids "${chunk_jobs[@]}")
     local aggregate_export="${common_export_values},CONDA_ENV_PYTHON=${CONDA_ENV_PYTHON},MODEL_NAME=pytorch_aggregate,MODEL_AGGREGATE_SOURCE=${model},MODEL_PARAM_LABEL=${param_label}"
@@ -317,6 +343,7 @@ submit_pytorch_model_jobs() {
     echo "chunks:${chunk_jobs[*]} aggregate:${aggregate_job}"
 }
 
+# Print the plan
 echo "New-model submission"
 echo "Arm:      $ARM"
 echo "Settings: $SETTINGS_FILE"
@@ -332,7 +359,9 @@ fi
 echo "Mode:     $($DRY_RUN && echo 'dry run' || echo 'live')"
 echo
 
+# Submit the jobs of each sample
 for config in "${CONFIG_FILES[@]}"; do
+    # Sample name, config path and log folder (created on a live run)
     dataset="$(basename "$(dirname "$config")")"
     config_path="$(realpath "$config")"
     log_dir="${LOG_BASE_DIR}/${dataset}/new_models"
@@ -341,23 +370,27 @@ for config in "${CONFIG_FILES[@]}"; do
     fi
 
     echo "  Dataset: $dataset"
+    # Variables passed to every job, plus the gene set when overridden
     common_export="ALL,CONFIG_PATH=${config_path},PIPELINE_DIR=${PIPELINE_DIR},ARM=${ARM},CONDA_ENV_R=${CONDA_ENV_R}"
     gene_set_export=""
     if [ -n "$GENE_SET_OVERRIDE" ]; then
         gene_set_export=",SCMULTIPREDICT_GENE_SET=${GENE_SET_OVERRIDE}"
     fi
 
+    # Jobs that are not run are shown as SKIPPED
     xgb_job="SKIPPED"
     export_job="SKIPPED"
     mlp_job="SKIPPED"
     resnet_job="SKIPPED"
 
+    # XGBoost and export start after --after when given
     if $RUN_XGBOOST; then
         xgb_job=$(submit_job "xgboost_${dataset}" "$PARTITION" "$XGB_CPUS" "$XGB_MEM" "$XGB_TIME" 0 "$AFTER_JOB" "${common_export},MODEL_NAME=xgboost${gene_set_export}" "$log_dir")
     fi
     if $RUN_EXPORT; then
         export_job=$(submit_job "pytorch_export_${dataset}" "$PARTITION" "$EXPORT_CPUS" "$EXPORT_MEM" "$EXPORT_TIME" 0 "$AFTER_JOB" "${common_export},MODEL_NAME=export${gene_set_export}" "$log_dir")
     fi
+    # MLP and ResNet start after the export, else after --after
     deep_dependency="$AFTER_JOB"
     if $RUN_EXPORT; then
         deep_dependency="$export_job"
@@ -369,6 +402,7 @@ for config in "${CONFIG_FILES[@]}"; do
         mlp_job=$(submit_pytorch_model_jobs "mlp" "$dataset" "$deep_dependency" "${common_export}${gene_set_export}" "$MLP_PARAM_LABEL" "$MLP_CPUS" "$MLP_MEM" "$MLP_TIME" "$MLP_GPUS" "${MLP_ARGS:-}" "$log_dir")
     fi
 
+    # Print the job IDs of this sample
     echo "    Jobs: XGBoost=$xgb_job; Export=$export_job; MLP=$mlp_job; ResNet=$resnet_job"
     echo
 done

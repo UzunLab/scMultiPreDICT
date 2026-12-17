@@ -3,14 +3,17 @@
 # Multi-Dataset Pipeline Submission - Combined (RNA+ATAC Genome-wide Bins)
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Folder of this script, the default settings file and the bin step runner (environment variables override them)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_DIR="$SCRIPT_DIR"
 DEFAULT_SETTINGS_FILE="${PIPELINE_DIR}/submit_settings.sh"
 SETTINGS_FILE="${SCMULTIPREDICT_SETTINGS:-$DEFAULT_SETTINGS_FILE}"
 BIN_SLURM_STEP_RUNNER="${BIN_SLURM_STEP_RUNNER:-${PIPELINE_DIR}/slurm/run_step_bins_dense.sbatch}"
 
+# Steps of the genome-wide bin pipeline: job names and printed descriptions
 NUM_STEPS=7
 declare -A STEP_NAMES=(
     [1]="qc_preprocess"
@@ -31,6 +34,7 @@ declare -A STEP_DESCRIPTIONS=(
     [7]="Neural Network Training"
 )
 
+# Resource of a bin step: DENSE_STEP_<n>_<field>, else the matching step of the standard pipeline
 get_dense_step_value() {
     local step_num="$1"
     local field="$2"
@@ -55,15 +59,18 @@ get_dense_step_value() {
     printf '%s' "$value"
 }
 
+# CPUs, memory and time of a step
 get_step_cpus()  { get_dense_step_value "$1" "CPUS"; }
 get_step_mem()   { get_dense_step_value "$1" "MEM"; }
 get_step_time()  { get_dense_step_value "$1" "TIME"; }
 
+# Defaults of the options
 DRY_RUN=false
 SPECIFIC_DATASETS=""
 START_STEP=1
 STOP_STEP=$NUM_STEPS
 
+# Read each option and its value
 while [[ $# -gt 0 ]]; do
     case $1 in
         --dry-run)
@@ -111,6 +118,7 @@ EOF
     esac
 done
 
+# Stop with setup hints if the settings file is missing, else load it
 if [ ! -f "$SETTINGS_FILE" ]; then
     echo "ERROR: Settings file not found: $SETTINGS_FILE"
     echo ""
@@ -123,11 +131,13 @@ if [ ! -f "$SETTINGS_FILE" ]; then
 fi
 source "$SETTINGS_FILE"
 
+# Stop if the step runner is missing
 if [ ! -f "$BIN_SLURM_STEP_RUNNER" ]; then
     echo "ERROR: SLURM step runner not found: $BIN_SLURM_STEP_RUNNER"
     exit 1
 fi
 
+# Stop if CONFIGS_DIR is unset or does not exist
 if [ -z "${CONFIGS_DIR:-}" ]; then
     echo "ERROR: CONFIGS_DIR is not set in settings file: $SETTINGS_FILE"
     echo ""
@@ -144,6 +154,7 @@ if [ ! -d "$CONFIGS_DIR" ]; then
     exit 1
 fi
 
+# Configs of the named samples, or every config under CONFIGS_DIR
 CONFIG_FILES=()
 if [ -n "$SPECIFIC_DATASETS" ]; then
     IFS=',' read -ra DATASET_LIST <<< "$SPECIFIC_DATASETS"
@@ -165,6 +176,7 @@ else
     fi
 fi
 
+# Steps from --start-step to --stop-step, within 1 to NUM_STEPS
 ACTIVE_STEPS=()
 for ((s=START_STEP; s<=STOP_STEP; s++)); do
     if [ "$s" -ge 1 ] && [ "$s" -le "$NUM_STEPS" ]; then
@@ -177,6 +189,7 @@ if [ ${#ACTIVE_STEPS[@]} -eq 0 ]; then
     exit 1
 fi
 
+# Print the plan
 echo ""
 echo "╔══════════════════════════════════════════════════════════════╗"
 echo "║       scMultiPreDICT - Multi-Dataset Submission             ║"
@@ -195,6 +208,7 @@ else
 echo "  Mode:          LIVE SUBMISSION"
 fi
 echo ""
+# List the samples and the steps with their resources
 echo "  Datasets (${#CONFIG_FILES[@]}):"
 for cfg in "${CONFIG_FILES[@]}"; do
     echo "    - $(basename "$(dirname "$cfg")")"
@@ -212,10 +226,12 @@ if $DRY_RUN; then
     echo ""
 fi
 
+# Count of submitted jobs and the job chain of each sample
 TOTAL_JOBS=0
 declare -A ALL_JOB_CHAINS
 
 for cfg in "${CONFIG_FILES[@]}"; do
+    # Sample name and absolute config path
     dataset_name=$(basename "$(dirname "$cfg")")
     config_path=$(realpath "$cfg")
 
@@ -224,19 +240,23 @@ for cfg in "${CONFIG_FILES[@]}"; do
     echo "  Config:  $config_path"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
+    # Log folder of the sample
     dataset_log_dir="${LOG_BASE_DIR}/${dataset_name}"
     mkdir -p "$dataset_log_dir"
 
+    # Job ID of the previous step and the printed chain
     prev_job_id=""
     job_chain=""
 
     for step_num in "${ACTIVE_STEPS[@]}"; do
+        # Job name and resources of this step
         step_name="${STEP_NAMES[$step_num]}"
         job_name="${step_name}_${dataset_name}"
         cpus=$(get_step_cpus $step_num)
         mem=$(get_step_mem $step_num)
         time_limit=$(get_step_time $step_num)
 
+        # sbatch options of this step
         sbatch_args=(
             --job-name="$job_name"
             -p "$PARTITION"
@@ -250,17 +270,20 @@ for cfg in "${CONFIG_FILES[@]}"; do
             --export="ALL,CONFIG_PATH=${config_path},STEP_NUM=${step_num},PIPELINE_DIR=${PIPELINE_DIR},CONDA_ENV_NAME=${CONDA_ENV_R}"
         )
 
+        # Wait for the previous step of this sample
         if [ -n "$prev_job_id" ]; then
             sbatch_args+=(--dependency="afterok:${prev_job_id}")
         fi
 
         sbatch_args+=("${BIN_SLURM_STEP_RUNNER}")
 
+        # Print the command on a dry run, else submit and keep the job ID
         if $DRY_RUN; then
             echo "    [DRY RUN] sbatch ${sbatch_args[*]}"
             prev_job_id="DRY_${step_num}"
         else
             job_output=$(sbatch "${sbatch_args[@]}" 2>&1)
+            # Stop this sample's chain if the submission failed
             if [ $? -ne 0 ]; then
                 echo "    ERROR submitting step $step_num: $job_output"
                 echo "    Aborting chain for dataset: $dataset_name"
@@ -271,9 +294,11 @@ for cfg in "${CONFIG_FILES[@]}"; do
             TOTAL_JOBS=$((TOTAL_JOBS + 1))
         fi
 
+        # Add the job to the chain
         job_chain="${job_chain:+$job_chain → }${prev_job_id}"
     done
 
+    # Print and store this sample's chain
     echo "    Chain: $job_chain"
     echo ""
     ALL_JOB_CHAINS[$dataset_name]="$job_chain"
@@ -293,6 +318,7 @@ else
     echo "  Steps per dataset: ${#ACTIVE_STEPS[@]} (running SERIALLY)"
     echo ""
     echo "  Job chains:"
+    # Chain of each sample
     for dataset_name in "${!ALL_JOB_CHAINS[@]}"; do
         echo "    $dataset_name: ${ALL_JOB_CHAINS[$dataset_name]}"
     done

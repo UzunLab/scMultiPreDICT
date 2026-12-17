@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_060: Gene Expression Prediction - Deep Neural Network (scRNA-only)
+# Step 06: Gene Expression Prediction - Deep Neural Network (scRNA-only)
 # ============================================================================
 # This script trains deep neural networks to predict gene expression from
 # HVG expression features only (no ATAC peaks - RNA-only analysis).
@@ -38,7 +38,9 @@ script_dir <- get_script_dir()
 
 # Source configuration file
 # Priority: 1) SCMULTIPREDICT_CONFIG env var  2) config_template.R next to this script
+# Path given in SCMULTIPREDICT_CONFIG (empty if not set)
 env_config <- Sys.getenv("SCMULTIPREDICT_CONFIG", unset = "")
+# Use the external config if one was given, else the config next to this script
 if (nchar(env_config) > 0) {
   config_path <- normalizePath(env_config, mustWork = FALSE)
 } else {
@@ -48,22 +50,27 @@ if (nchar(env_config) > 0) {
   }
 }
 
+# Stop if no config file was found
 if (!file.exists(config_path)) {
   stop("Configuration file not found: ", config_path,
        "\n  Tip: set SCMULTIPREDICT_CONFIG=/path/to/your/config.R")
 }
 
+# Load the config settings
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# Possible locations of the shared resource monitor helper
 resource_monitor_candidates <- c(
   file.path(script_dir, "..", "shared", "R", "resource_monitor.R"),
   file.path(script_dir, "..", "..", "shared", "R", "resource_monitor.R"),
   file.path(getwd(), "shared", "R", "resource_monitor.R"),
   file.path(getwd(), "..", "shared", "R", "resource_monitor.R")
 )
+# Keep the first location that exists
 resource_monitor_candidates <- normalizePath(resource_monitor_candidates, mustWork = FALSE)
 resource_monitor_path <- resource_monitor_candidates[file.exists(resource_monitor_candidates)][1]
+# Load the helper or stop if it is missing
 if (!is.na(resource_monitor_path) && file.exists(resource_monitor_path)) {
   source(resource_monitor_path)
 } else {
@@ -222,6 +229,7 @@ sp <- function(y, p) {
 build_keras_model <- function(input_dim, n_units = 256, n_hidden_layers = 3,
                               dropout_rate = 0.1, learning_rate = 1e-3) {
   
+  # Empty sequential Keras model
   model <- tf$keras$models$Sequential()
   
   # First hidden layer (with input shape)
@@ -280,6 +288,7 @@ build_keras_model <- function(input_dim, n_units = 256, n_hidden_layers = 3,
   return(model)
 }
 
+# Make the output folders defined in the config
 # Create output directories
 create_output_directories()
 
@@ -314,9 +323,11 @@ cat(sprintf("  Feature type: HVG expression only (RNA-only)\n"))
 # ============================================================================
 
 train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_dir) {
+  # Start the per-gene wall/CPU timer and memory monitor
   gene_timing_start <- proc.time()
   gene_resource_monitor <- scmp_start_resource_monitor()
   gene_resource_stats <- NULL
+  # Stop the memory monitor on exit if it was not stopped normally
   on.exit({
     if (is.null(gene_resource_stats)) {
       try(scmp_stop_resource_monitor(gene_resource_monitor), silent = TRUE)
@@ -328,20 +339,25 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   # -------------------------
   # STEP 1: EXTRACT DATA
   # -------------------------
+  # Training features, target and cell IDs
   X_tr <- gene_data$train$X
   y_tr <- gene_data$train$y
   cells_tr <- gene_data$train$cells
   
+  # Validation features, target and cell IDs
   X_va <- gene_data$validation$X
   y_va <- gene_data$validation$y
   cells_va <- gene_data$validation$cells
   
+  # Test features, target and cell IDs
   X_te <- gene_data$test$X
   y_te <- gene_data$test$y
   cells_te <- gene_data$test$cells
   
+  # Feature names of the training matrix
   original_features <- colnames(X_tr)
   
+  # Total feature count and HVG feature count
   n_total_features <- ncol(X_tr)
   n_hvg_features <- ifelse(!is.null(gene_data$n_hvg_features), gene_data$n_hvg_features, n_total_features)
   
@@ -360,21 +376,26 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   # -------------------------
   cat("  → Scaling features...\n")
   
+  # Per-feature min, max and range on the training cells
   mins <- apply(as.matrix(X_tr), 2, min, na.rm = TRUE)
   maxs <- apply(as.matrix(X_tr), 2, max, na.rm = TRUE)
   ranges <- maxs - mins
   
+  # Features with a zero or non-finite range
   zerov <- which(!is.finite(ranges) | ranges == 0)
   
+  # Set zero ranges to 1 to avoid dividing by zero
   if (length(zerov)) {
     ranges[zerov] <- 1
     cat(sprintf("    Warning: %d zero-variance features detected\n", length(zerov)))
   }
   
+  # Min-max scale all splits with the training min and range
   X_tr <- scale_mm(X_tr, mins, ranges, zerov)
   X_va <- scale_mm(X_va, mins, ranges, zerov)
   X_te <- scale_mm(X_te, mins, ranges, zerov)
   
+  # Restore the cell IDs as row names
   rownames(X_tr) <- cells_tr
   rownames(X_va) <- cells_va
   rownames(X_te) <- cells_te
@@ -382,10 +403,12 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   # -------------------------
   # STEP 3: PREPARE TENSORS
   # -------------------------
+  # Plain matrices for TensorFlow
   x_tr <- as.matrix(X_tr)
   x_va <- as.matrix(X_va)
   x_te <- as.matrix(X_te)
   
+  # Targets as numeric vectors
   y_tr_vec <- as.numeric(y_tr)
   y_va_vec <- as.numeric(y_va)
   y_te_vec <- as.numeric(y_te)
@@ -397,10 +420,12 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   }
   
   # Standardize target variable for training stability
+  # Training mean and SD of the target (SD set to 1 if 0 or non-finite)
   y_mu <- mean(y_tr_vec, na.rm = TRUE)
   y_sd <- sd(y_tr_vec, na.rm = TRUE)
   if (!is.finite(y_sd) || y_sd == 0) y_sd <- 1
   
+  # Standardized targets for training and validation
   y_tr_s <- (y_tr_vec - y_mu) / y_sd
   y_va_s <- (y_va_vec - y_mu) / y_sd
   
@@ -416,11 +441,13 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   # -------------------------
   # STEP 4: TRAIN MODEL
   # -------------------------
+  # Stays empty if training fails
   training_history <- list()
   
   if (NN_USE_GRID_SEARCH) {
     cat("  → Tuning deep learning model (grid search)...\n")
     
+    # All combinations of units, dropout, learning rate and batch size
     grid <- expand.grid(
       n_units = NN_GRID_UNITS,
       dropout_rate = NN_GRID_DROPOUT,
@@ -429,18 +456,21 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
       stringsAsFactors = FALSE
     )
     
+    # Grid results and best model so far
     results_grid <- list()
     best_val_RMSE <- Inf
     best_model <- NULL
     best_params <- NULL
     best_history <- NULL
     
+    # Train one model per grid combination
     for (i in seq_len(nrow(grid))) {
       params <- grid[i, ]
       
       cat(sprintf("    - Combo %d/%d: units=%d, dropout=%.2f, batch=%d\n",
                   i, nrow(grid), params$n_units, params$dropout_rate, params$batch_size))
       
+      # Build the model for this combination
       model <- build_keras_model(
         input_dim = ncol(x_tr),
         n_units = params$n_units,
@@ -449,6 +479,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
         learning_rate = params$learning_rate
       )
       
+      # Fit with early stopping on validation loss; NULL if fitting fails
       history <- tryCatch({
         model$fit(
           x = x_tr_tf,
@@ -470,6 +501,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
         return(NULL)
       })
       
+      # Record NA metrics and move on if fitting failed
       if (is.null(history)) {
         results_grid[[i]] <- cbind(params, val_RMSE = NA_real_, val_R2 = NA_real_)
         next
@@ -479,11 +511,14 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
       va_pred_s <- as.numeric(model$predict(x_va_tf, batch_size = as.integer(1024)))
       va_pred <- va_pred_s * y_sd + y_mu
       
+      # Validation RMSE and R² on the original scale
       val_RMSE <- rmse(y_va_vec, va_pred)
       val_R2 <- r2(y_va_vec, va_pred)
       
+      # Store this combination's validation scores
       results_grid[[i]] <- cbind(params, val_RMSE = val_RMSE, val_R2 = val_R2)
       
+      # Keep the model with the lowest validation RMSE
       if (!is.na(val_RMSE) && val_RMSE < best_val_RMSE) {
         best_val_RMSE <- val_RMSE
         best_model <- model
@@ -500,12 +535,14 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
       best_history <- history
     }
     
+    # History of the selected model
     training_history <- best_history
     
   } else {
     # Fixed parameters (no grid search)
     cat("  → Training deep learning model (fixed parameters)...\n")
     
+    # Fixed hyperparameters from the config
     best_params <- data.frame(
       n_units = NN_HIDDEN_UNITS,
       dropout_rate = NN_DROPOUT_RATE,
@@ -513,6 +550,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
       batch_size = NN_BATCH_SIZE
     )
     
+    # Build the model with the fixed hyperparameters
     best_model <- build_keras_model(
       input_dim = ncol(x_tr),
       n_units = NN_HIDDEN_UNITS,
@@ -521,6 +559,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
       learning_rate = NN_LEARNING_RATE
     )
     
+    # Fit with early stopping on validation loss; NULL if fitting fails
     history <- tryCatch({
       best_model$fit(
         x = x_tr_tf,
@@ -542,15 +581,18 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
       return(NULL)
     })
     
+    # Stop for this gene if fitting failed
     if (is.null(history)) {
       return(list(gene = gene_name, status = "failed", error = "Training failed"))
     }
     
     training_history <- history
     
+    # Validation RMSE on the original scale
     va_pred_s <- as.numeric(best_model$predict(x_va_tf, batch_size = as.integer(1024)))
     va_pred <- va_pred_s * y_sd + y_mu
     best_val_RMSE <- rmse(y_va_vec, va_pred)
+    # No grid results without grid search
     results_grid <- list()
   }
   
@@ -562,6 +604,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   # -------------------------
   cat("  → Generating predictions and metrics...\n")
   
+  # Standardized predictions for each split
   pred_tr_s <- as.numeric(best_model$predict(x_tr_tf, batch_size = as.integer(1024)))
   pred_va_s <- as.numeric(best_model$predict(x_va_tf, batch_size = as.integer(1024)))
   pred_te_s <- as.numeric(best_model$predict(x_te_tf, batch_size = as.integer(1024)))
@@ -571,6 +614,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   pred_va <- pred_va_s * y_sd + y_mu
   pred_te <- pred_te_s * y_sd + y_mu
   
+  # RMSE, R² and Spearman for each split
   all_metrics <- dplyr::bind_rows(
     data.frame(Model = "DeepNN", Split = "Train", 
                RMSE = rmse(y_tr_vec, pred_tr), R2 = r2(y_tr_vec, pred_tr), 
@@ -583,6 +627,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
                Spearman = sp(y_te_vec, pred_te))
   )
   
+  # Gene, gene set, feature count and feature type columns
   all_metrics$Gene <- gene_name
   all_metrics$GeneSet <- gene_set_name
   all_metrics$N_Features <- ncol(x_tr)
@@ -591,6 +636,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   # -------------------------
   # STEP 6: SAVE OUTPUTS
   # -------------------------
+  # Per-gene output folder
   gene_output_dir <- file.path(output_base_dir, gene_name)
   dir.create(gene_output_dir, showWarnings = FALSE, recursive = TRUE)
   
@@ -609,9 +655,12 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
           file.path(gene_output_dir, "scaled_features.rds"))
   
   # Metrics
+  # Per-gene metrics
   write_csv(all_metrics, file.path(gene_output_dir, "metrics.csv"))
+  # Elapsed time and peak memory for this gene
   timing_elapsed <- proc.time() - gene_timing_start
   gene_resource_stats <- scmp_stop_resource_monitor(gene_resource_monitor)
+  # One-row table of time and memory use
   resource_usage <- data.frame(
     Sample = SAMPLE_NAME,
     Gene = gene_name,
@@ -631,9 +680,11 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
     Recorded_At = as.character(Sys.time()),
     stringsAsFactors = FALSE
   )
+  # Save the resource use
   write_csv(resource_usage, file.path(gene_output_dir, "model_resource_usage.csv"))
   
   # Predictions
+  # Actual and predicted values per cell for each split
   write_csv(data.frame(Cell_ID = cells_tr, Actual = y_tr_vec, DeepNN = pred_tr),
             file.path(gene_output_dir, "predictions_train.csv"))
   write_csv(data.frame(Cell_ID = cells_va, Actual = y_va_vec, DeepNN = pred_va),
@@ -650,6 +701,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   # Training history (if available)
   if (!is.null(training_history)) {
     tryCatch({
+      # Training and validation loss per epoch
       hist_df <- data.frame(
         epoch = seq_along(training_history$history$loss),
         loss = unlist(training_history$history$loss),
@@ -662,6 +714,7 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
   }
   
   # Metadata
+  # One-row table of gene, data sizes and chosen hyperparameters
   metadata <- data.frame(
     Gene = gene_name,
     GeneSet = gene_set_name,
@@ -681,10 +734,12 @@ train_dl_for_gene <- function(gene_data, gene_name, gene_set_name, output_base_d
     Analysis_Date = as.character(Sys.time()),
     stringsAsFactors = FALSE
   )
+  # Save the metadata
   write_csv(metadata, file.path(gene_output_dir, "analysis_metadata.csv"))
   
   cat("  ✓ Saved DL outputs for gene:", gene_name, "\n")
   
+  # Return the status, metrics and metadata
   return(list(gene = gene_name, status = "success", metrics = all_metrics, metadata = metadata))
 }
 
@@ -696,19 +751,23 @@ aggregate_results <- function(results, output_dir, gene_set_name) {
   
   cat(sprintf("\n=== Aggregating results for %s ===\n", gene_set_name))
   
+  # Stop if there are no results
   if (length(results) == 0) {
     cat("No results to aggregate.\n")
     return(NULL)
   }
   
+  # Metrics of the genes that succeeded
   metrics <- dplyr::bind_rows(lapply(results, function(x) {
     if (x$status == "success") x$metrics else NULL
   }))
   
+  # Save metrics and summary when any gene succeeded
   if (nrow(metrics) > 0) {
     write_csv(metrics, file.path(output_dir, "all_genes_combined_metrics.csv"))
     cat(sprintf("  ✓ Saved combined metrics for %d genes\n", dplyr::n_distinct(metrics$Gene)))
     
+    # Median and mean metrics per model and split
     summary <- metrics %>%
       group_by(Model, Split) %>%
       summarise(
@@ -723,9 +782,11 @@ aggregate_results <- function(results, output_dir, gene_set_name) {
         .groups = "drop"
       )
     
+    # Save the summary
     write_csv(summary, file.path(output_dir, "summary_statistics.csv"))
     cat("  ✓ Saved summary statistics\n")
     
+    # Print the test-set summary
     cat("\nPerformance Summary (Test Set, median-based):\n")
     print(
       summary %>%
@@ -735,13 +796,16 @@ aggregate_results <- function(results, output_dir, gene_set_name) {
     )
   }
   
+  # Status and name of each gene
   statuses <- sapply(results, function(x) x$status)
   genes <- sapply(results, function(x) x$gene)
   
+  # Save the per-gene status
   status_report <- data.frame(Gene = genes, Status = statuses, GeneSet = gene_set_name)
   write_csv(status_report, file.path(output_dir, "processing_status.csv"))
   cat("  ✓ Saved processing status report\n")
   
+  # Count successes and failures
   n_success <- sum(statuses == "success")
   n_failed <- sum(statuses != "success")
   cat(sprintf("\nProcessing Summary: %d succeeded, %d failed\n", n_success, n_failed))
@@ -757,26 +821,31 @@ generate_summary_plots <- function(all_results, output_dir) {
   
   cat("\n=== Generating summary plots ===\n\n")
   
+  # Folder for the plots
   plots_dir <- file.path(output_dir, "plots")
   if (!dir.exists(plots_dir)) {
     dir.create(plots_dir, recursive = TRUE)
   }
   
   # Combine all metrics
+  # Combine metrics across gene sets
   all_metrics <- dplyr::bind_rows(lapply(all_results, function(x) {
     if (!is.null(x$metrics)) x$metrics else NULL
   }))
   
+  # Stop if there is nothing to plot
   if (nrow(all_metrics) == 0) {
     cat("No metrics to plot.\n")
     return(NULL)
   }
   
+  # Test-split rows only
   test_results <- all_metrics %>% filter(Split == "Test")
   
   # ----------------------------------------------------------------------------
   # 1. R² DISTRIBUTION (Test Set)
   # ----------------------------------------------------------------------------
+  # Histogram of test R² with the median as a red line
   p_r2_hist <- ggplot(test_results, aes(x = R2)) +
     geom_histogram(bins = 30, fill = model_colors["DeepNN"], color = "black", alpha = 0.7) +
     geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
@@ -792,6 +861,7 @@ generate_summary_plots <- function(all_results, output_dir) {
     ) +
     theme_pub()
   
+  # Save the histogram
   save_plot(p_r2_hist, 
                          file.path(plots_dir, paste0(SAMPLE_NAME, "_nn_r2_histogram")),
                          width = 10, height = 6)
@@ -799,6 +869,7 @@ generate_summary_plots <- function(all_results, output_dir) {
   # ----------------------------------------------------------------------------
   # 2. R² BY SPLIT (Train vs Val vs Test)
   # ----------------------------------------------------------------------------
+  # Box plot of R² per split
   p_r2_split <- ggplot(all_metrics, aes(x = Split, y = R2, fill = Split)) +
     geom_boxplot(alpha = 0.7, outlier.size = 0.5) +
     geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
@@ -812,6 +883,7 @@ generate_summary_plots <- function(all_results, output_dir) {
     theme_pub() +
     theme(legend.position = "none")
   
+  # Save the box plot
   save_plot(p_r2_split, 
                          file.path(plots_dir, paste0(SAMPLE_NAME, "_nn_r2_by_split")),
                          width = 8, height = 6)
@@ -819,11 +891,13 @@ generate_summary_plots <- function(all_results, output_dir) {
   # ----------------------------------------------------------------------------
   # 3. TRAIN VS TEST R² (Overfitting Check)
   # ----------------------------------------------------------------------------
+  # One row per gene with train and test R²
   train_test <- all_metrics %>%
     filter(Split %in% c("Train", "Test")) %>%
     select(Gene, GeneSet, Split, R2) %>%
     pivot_wider(names_from = Split, values_from = R2, names_prefix = "R2_")
   
+  # Train vs test R² with the identity line
   p_overfit <- ggplot(train_test, aes(x = R2_Train, y = R2_Test)) +
     geom_point(alpha = 0.5, size = 2, color = model_colors["DeepNN"]) +
     geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "gray40") +
@@ -837,6 +911,7 @@ generate_summary_plots <- function(all_results, output_dir) {
     theme_pub() +
     coord_fixed()
   
+  # Save the scatter plot
   save_plot(p_overfit, 
                          file.path(plots_dir, paste0(SAMPLE_NAME, "_nn_train_vs_test_r2")),
                          width = 8, height = 8)
@@ -844,6 +919,7 @@ generate_summary_plots <- function(all_results, output_dir) {
   # ----------------------------------------------------------------------------
   # 4. SPEARMAN CORRELATION DISTRIBUTION
   # ----------------------------------------------------------------------------
+  # Histogram of test Spearman with the median as a red line
   p_sp_hist <- ggplot(test_results, aes(x = Spearman)) +
     geom_histogram(bins = 30, fill = model_colors["DeepNN"], color = "black", alpha = 0.7) +
     geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
@@ -859,6 +935,7 @@ generate_summary_plots <- function(all_results, output_dir) {
     ) +
     theme_pub()
   
+  # Save the histogram
   save_plot(p_sp_hist, 
                          file.path(plots_dir, paste0(SAMPLE_NAME, "_nn_spearman_histogram")),
                          width = 10, height = 6)
@@ -866,6 +943,7 @@ generate_summary_plots <- function(all_results, output_dir) {
   # ----------------------------------------------------------------------------
   # 5. R² VS SPEARMAN SCATTER
   # ----------------------------------------------------------------------------
+  # Test R² vs Spearman with a linear fit
   p_r2_sp <- ggplot(test_results, aes(x = R2, y = Spearman)) +
     geom_point(alpha = 0.5, size = 2, color = model_colors["DeepNN"]) +
     geom_smooth(method = "lm", se = TRUE, color = "black", linewidth = 0.5) +
@@ -877,6 +955,7 @@ generate_summary_plots <- function(all_results, output_dir) {
     ) +
     theme_pub()
   
+  # Save the scatter plot
   save_plot(p_r2_sp, 
                          file.path(plots_dir, paste0(SAMPLE_NAME, "_nn_r2_vs_spearman")),
                          width = 8, height = 8)
@@ -884,6 +963,7 @@ generate_summary_plots <- function(all_results, output_dir) {
   # ----------------------------------------------------------------------------
   # 6. SUMMARY STATS TABLE
   # ----------------------------------------------------------------------------
+  # Summary statistics of test metrics
   summary_stats <- test_results %>%
     summarise(
       N_Genes = n(),
@@ -900,10 +980,12 @@ generate_summary_plots <- function(all_results, output_dir) {
       Mean_RMSE = mean(RMSE, na.rm = TRUE)
     )
   
+  # Save the summary statistics
   summary_file <- file.path(plots_dir, paste0(SAMPLE_NAME, "_nn_summary_stats.csv"))
   write.csv(summary_stats, summary_file, row.names = FALSE)
   cat(sprintf("Saved summary statistics: %s\n", summary_file))
   
+  # Print the main summary columns
   cat("\n=== DEEP NEURAL NETWORK SUMMARY (Test Set, median-based) ===\n\n")
   print(summary_stats %>% select(
     N_Genes, Median_R2, SD_R2, Min_R2, Max_R2,
@@ -939,11 +1021,14 @@ cat(sprintf("\nInput directory: %s\n", input_dir))
 cat(sprintf("Output directory: %s\n", output_dir))
 
 # Auto-detect gene sets by looking for subdirectories with feature files
+# Subfolders of the input folder
 available_gene_sets <- list.dirs(input_dir, recursive = FALSE, full.names = FALSE)
+# Keep those that contain a feature file
 available_gene_sets <- available_gene_sets[file.exists(file.path(
   input_dir, available_gene_sets, "gene_specific_features.rds"
 ))]
 
+# Keep all gene sets or only the one set in the config
 # Filter based on config setting
 if (GENE_SET == "both") {
   gene_sets_to_process <- available_gene_sets
@@ -951,6 +1036,7 @@ if (GENE_SET == "both") {
   gene_sets_to_process <- intersect(available_gene_sets, GENE_SET)
 }
 
+# Stop if no gene set is available
 if (length(gene_sets_to_process) == 0) {
   stop("No gene sets found! Please run Step_060 first to extract features.")
 }
@@ -964,32 +1050,39 @@ all_gene_set_results <- list()
 # Process each gene set
 for (gene_set_name in gene_sets_to_process) {
   
+  # Print a header for this gene set
   cat("\n", paste(rep("=", 70), collapse = ""), "\n")
   cat(sprintf(">>> Processing Gene Set: %s <<<\n", gene_set_name))
   cat(paste(rep("=", 70), collapse = ""), "\n")
   
+  # Feature file and output folder for this gene set
   feature_file <- file.path(input_dir, gene_set_name, "gene_specific_features.rds")
   set_output_dir <- file.path(output_dir, gene_set_name)
   
+  # Skip the gene set if its feature file is missing
   if (!file.exists(feature_file)) {
     cat(sprintf("ERROR: Feature file not found: %s\n", feature_file))
     cat("Skipping this gene set.\n")
     next
   }
   
+  # Make the output folder
   if (!dir.exists(set_output_dir)) {
     dir.create(set_output_dir, recursive = TRUE)
   }
   
+  # Load the per-gene features
   cat(sprintf("\nLoading features from: %s\n", feature_file))
   gene_features <- readRDS(feature_file)
   cat(sprintf("Loaded features for %d genes\n", length(gene_features)))
   
+  # Per-gene results and gene count
   results <- list()
   n_genes <- length(gene_features)
   
   cat(sprintf("\nProcessing %d genes...\n", n_genes))
   
+  # Train one model per gene
   idx <- 0
   for (gene_name in names(gene_features)) {
     idx <- idx + 1
@@ -997,6 +1090,7 @@ for (gene_set_name in gene_sets_to_process) {
     
     cat(sprintf("\n[%d/%d] Gene: %s\n", idx, n_genes, gene_name))
     
+    # Train this gene; record a failure if an error occurs
     result <- tryCatch({
       train_dl_for_gene(gene_data, gene_name, gene_set_name, set_output_dir)
     }, error = function(e) {
@@ -1004,12 +1098,15 @@ for (gene_set_name in gene_sets_to_process) {
       return(list(gene = gene_name, status = "failed", error = e$message))
     })
     
+    # Store this gene's result
     results[[gene_name]] <- result
   }
   
+  # Combine and save the gene set results
   cat("\n", paste(rep("-", 70), collapse = ""), "\n")
   agg_results <- aggregate_results(results, set_output_dir, gene_set_name)
   
+  # Keep the combined results for the summary plots
   all_gene_set_results[[gene_set_name]] <- agg_results
   
   cat(sprintf("\n>>> Completed %s gene set <<<\n", gene_set_name))
@@ -1023,9 +1120,11 @@ generate_summary_plots(all_gene_set_results, output_dir)
 # COMPLETION MESSAGE
 # ============================================================================
 
+# Total runtime in minutes
 end_time <- Sys.time()
 runtime <- difftime(end_time, start_time, units = "mins")
 
+# Print the completion summary
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 071 COMPLETE (scRNA-only)\n")

@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_040: Gene-Specific Feature Extraction (Automated)
+# Step 04: Gene-Specific Feature Extraction
 # ============================================================================
 # This script extracts ATAC peaks within gene windows and adds HVGs as features for prediction.
 # It reads configuration from config.R.
@@ -51,6 +51,7 @@ if (!file.exists(config_path)) {
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# Metacell folder to read (COMBINED_FEATURES_INPUT_DIR, default OUTPUT_METACELLS_DIR); target-specific mode flag
 if (!exists("COMBINED_FEATURES_INPUT_DIR") && exists("OUTPUT_METACELLS_DIR")) {
   COMBINED_FEATURES_INPUT_DIR <- OUTPUT_METACELLS_DIR
 }
@@ -141,10 +142,12 @@ split_colors_pub <- c(
 # Plot files are diagnostic only; feature extraction should not fail just because
 # an HPC node lacks a requested font/device. Use generic fonts and warn instead
 # of stopping if one graphics device is unavailable.
+# PNG and PDF file names
 save_plot <- function(plot, filename, width = 8, height = 6, dpi = 600) {
   png_file <- paste0(filename, ".png")
   pdf_file <- paste0(filename, ".pdf")
 
+  # PNG; a failure only warns
   tryCatch({
     ggsave(png_file, plot, width = width, height = height, dpi = dpi,
            bg = "white", device = "png")
@@ -153,6 +156,7 @@ save_plot <- function(plot, filename, width = 8, height = 6, dpi = 600) {
             immediate. = TRUE)
   })
 
+  # PDF with pdf(); a failure only warns
   pdf_saved <- tryCatch({
     ggsave(pdf_file, plot, width = width, height = height, bg = "white",
            device = grDevices::pdf, family = "sans", useDingbats = FALSE)
@@ -163,6 +167,7 @@ save_plot <- function(plot, filename, width = 8, height = 6, dpi = 600) {
     FALSE
   })
 
+  # cairo_pdf() when pdf() failed
   if (!pdf_saved) {
     device_open <- FALSE
     tryCatch({
@@ -187,6 +192,7 @@ save_plot <- function(plot, filename, width = 8, height = 6, dpi = 600) {
 create_output_directories()
 
 # Set parameters from config
+# Window, minimum peaks per gene, HVG target and predictor counts, target gene file
 gene_window_kb <- GENE_WINDOW_KB
 min_peaks_per_gene <- MIN_PEAKS_PER_GENE
 # N_HVG_GENES is a legacy target-selection parameter. Cancer mode supplies
@@ -212,8 +218,10 @@ seed <- if (exists("SEED_FEATURES", inherits = TRUE)) {
 } else {
   123L
 }
+# Gene sets to model
 model_gene_set <- if (exists("MODEL_GENE_SET")) MODEL_GENE_SET else "both"
 
+# First element of a path setting, trimmed and expanded; "" when missing or empty
 normalize_optional_path_local <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -227,6 +235,7 @@ normalize_optional_path_local <- function(path_value) {
   path.expand(path_value)
 }
 
+# Target gene file: resolved setting, else the user file, else the auto-generated file (if the set is used or the file exists)
 resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use_gene_set) {
   if (exists(resolved_var, inherits = TRUE)) {
     return(normalize_optional_path_local(get(resolved_var, inherits = TRUE)))
@@ -253,6 +262,7 @@ resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use
   ""
 }
 
+# Gene sets used; cancer mode flag; target gene files resolved
 use_hvg_targets <- model_gene_set %in% c("HVG", "both")
 use_random_targets <- model_gene_set %in% c("Random_genes", "both")
 cancer_mode <- exists("ANALYSIS_MODE", inherits = TRUE) && identical(ANALYSIS_MODE, "cancer")
@@ -266,6 +276,7 @@ resolved_random_gene_file <- resolve_target_gene_file_local(
 
 set.seed(seed)
 
+# Step banner and settings
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 060: Feature Extraction\n")
@@ -288,6 +299,7 @@ cat(sprintf("  Random target file: %s\n\n", if (nzchar(resolved_random_gene_file
 cat("=== Loading preprocessed data ===\n\n")
 
 # Load original Seurat object (for annotations)
+# Split Seurat object from Step 02 (for annotations and splits)
 seurat_file <- file.path(
   OUTPUT_SPLITS_DIR,
   paste0(SAMPLE_NAME, "_seurat_obj_with_splits.rds")
@@ -302,6 +314,7 @@ seurat_obj <- readRDS(seurat_file)
 cat(sprintf("  Loaded: %d cells, %d genes, %d peaks\n\n",
             ncol(seurat_obj), nrow(seurat_obj[["RNA"]]), nrow(seurat_obj[["ATAC"]])))
 
+# Cells per split
 split_cell_counts <- table(factor(
   seurat_obj$data_split,
   levels = c("train", "validation", "test")
@@ -310,6 +323,7 @@ split_cell_counts <- table(factor(
 # Load smoothed data for all splits
 cat("Loading smoothed data...\n")
 cat(sprintf("  Metacell input dir: %s\n", COMBINED_FEATURES_INPUT_DIR))
+# Target-specific mode: smoothed files are read per target; otherwise the three smoothed splits are read now
 if (target_specific_metacells) {
   cat("  Target-specific mode enabled; per-target smoothed files will be loaded during extraction.\n")
   smoothed_train <- NULL
@@ -333,6 +347,7 @@ cat("
 
 ")
 
+# Gene annotation from the ATAC assay; otherwise from EnsDb
 gene_annotation <- tryCatch(
   Annotation(seurat_obj[["ATAC"]]),
   error = function(e) NULL
@@ -361,6 +376,7 @@ if (!is.null(gene_annotation) && length(gene_annotation) > 0) {
 # ============================================================================
 cat("\n=== Finding highly variable genes from TRAINING data only ===\n\n")
 
+# Training cells only
 train_cells_for_hvg <- colnames(seurat_obj)[seurat_obj$data_split == "train"]
 seurat_train_subset <- seurat_obj[, train_cells_for_hvg]
 
@@ -390,6 +406,7 @@ cat("\n=== Finding variable ATAC peaks from TRAINING data only ===\n\n")
 
 DefaultAssay(seurat_train_subset) <- "ATAC"
 
+# Target-specific mode: all peaks; otherwise training top peaks (q5)
 if (target_specific_metacells) {
   cat("Target-specific mode: using full ATAC peak universe to match baseline and stored target windows...\n")
   peak_ranges_for_universe <- granges(seurat_obj[["ATAC"]])
@@ -427,11 +444,13 @@ if (target_specific_metacells) {
 # ============================================================================
 cat("\n=== Defining training-only RNA predictor vocabulary ===\n\n")
 
+# RNA predictor and gene-annotation helpers
 predictor_utils <- file.path(REPO_DIR, "shared", "R", "rna_predictor_utils.R")
 if (!file.exists(predictor_utils)) stop("RNA predictor utility not found: ", predictor_utils)
 source(predictor_utils)
 source(file.path(REPO_DIR, "shared", "R", "gene_annotation_utils.R"))
 
+# Training RNA for the predictor choice: smoothed training RNA, or normalized training RNA in target-specific mode
 predictor_training_rna <- if (!is.null(smoothed_train)) {
   smoothed_train$rna_log1p
 } else {
@@ -445,6 +464,7 @@ predictor_training_rna <- if (!is.null(smoothed_train)) {
   )
 }
 
+# RNA predictor genes per RNA_PREDICTOR_MODE and its filters
 predictor_mode <- if (exists("RNA_PREDICTOR_MODE", inherits = TRUE)) RNA_PREDICTOR_MODE else "hvg"
 predictor_result <- resolve_rna_predictor_vocabulary(
   seurat_train = seurat_train_subset,
@@ -459,6 +479,7 @@ predictor_result <- resolve_rna_predictor_vocabulary(
   max_genes = if (exists("RNA_PREDICTOR_MAX_GENES", inherits = TRUE)) RNA_PREDICTOR_MAX_GENES else Inf,
   exclude_patterns = if (exists("RNA_PREDICTOR_EXCLUDE_PATTERNS", inherits = TRUE)) RNA_PREDICTOR_EXCLUDE_PATTERNS else character()
 )
+# Predictors used; their list and filtering summary saved
 top_hvg_features <- predictor_result$genes
 predictor_mode <- predictor_result$mode
 n_hvg_features <- length(top_hvg_features)
@@ -481,6 +502,7 @@ cat("\n=== Defining target gene sets ===\n\n")
 cat("\n=== Defining target gene sets ===\n\n")
 
 # Gene Set 1: Use all genes from HVG_GENE_FILE only
+# HVG targets from their file; error if the file is needed but missing
 hvg_genes <- NULL
 if (use_hvg_targets && nzchar(resolved_hvg_gene_file) && file.exists(resolved_hvg_gene_file)) {
   hvg_genes <- readLines(resolved_hvg_gene_file)
@@ -494,6 +516,7 @@ if (use_hvg_targets && nzchar(resolved_hvg_gene_file) && file.exists(resolved_hv
 }
 
 # Gene Set 2: Use all genes from RANDOM_GENE_FILE only (do not fall back)
+# Random targets from their file; error if the file is needed but missing
 random_genes <- NULL
 if (use_random_targets && nzchar(resolved_random_gene_file) && file.exists(resolved_random_gene_file)) {
   random_genes <- readLines(resolved_random_gene_file)
@@ -507,6 +530,7 @@ if (use_random_targets && nzchar(resolved_random_gene_file) && file.exists(resol
 }
 
 # Create list of gene sets to process
+# Gene sets to process
 gene_sets <- list()
 if (!is.null(hvg_genes) && length(hvg_genes) > 0) {
   gene_sets$HVG <- hvg_genes
@@ -514,6 +538,7 @@ if (!is.null(hvg_genes) && length(hvg_genes) > 0) {
 if (!is.null(random_genes) && length(random_genes) > 0) {
   gene_sets$Random_genes <- random_genes
 }
+# Cancer mode: one gene set per target file of the config (comment lines skipped)
 if (cancer_mode) {
   gene_sets <- lapply(ACTIVE_TARGET_GENE_FILES, function(path) {
     genes <- trimws(readLines(path.expand(path), warn = FALSE))
@@ -521,6 +546,7 @@ if (cancer_mode) {
   })
 }
 
+# Optional cap on targets per set in target-specific mode
 if (target_specific_metacells && exists("TARGET_SPECIFIC_MAX_TARGETS", inherits = TRUE)) {
   max_targets <- suppressWarnings(as.integer(TARGET_SPECIFIC_MAX_TARGETS))
   if (is.finite(max_targets) && max_targets > 0) {
@@ -530,6 +556,7 @@ if (target_specific_metacells && exists("TARGET_SPECIFIC_MAX_TARGETS", inherits 
   }
 }
 
+# Genes per set; error if no set
 cat(sprintf("\nTotal gene sets to process: %d\n", length(gene_sets)))
 for (set_name in names(gene_sets)) {
   cat(sprintf("  - %s: %d genes\n", set_name, length(gene_sets[[set_name]])))
@@ -544,6 +571,7 @@ if (length(gene_sets) == 0) {
 # ============================================================================
 cat("\n=== Extracting peak annotations ===\n\n")
 
+# Peak ranges of the ATAC assay
 DefaultAssay(seurat_obj) <- "ATAC"
 peak_ranges <- granges(seurat_obj[["ATAC"]])
 
@@ -556,6 +584,7 @@ print(head(peak_ranges, 5))
 # ============================================================================
 
 # Extract peak features for a specific gene
+# Peak rows of the gene (all stored rows in target-specific mode)
 extract_gene_peak_features <- function(gene_name, peak_indices, smoothed_data) {
   all_peak_names <- rownames(smoothed_data$atac_log1p)
   if (exists("target_specific_metacells", inherits = TRUE) &&
@@ -567,6 +596,7 @@ extract_gene_peak_features <- function(gene_name, peak_indices, smoothed_data) {
   } else {
     gene_peaks <- all_peak_names[peak_indices]
   }
+  # No peaks: NULL with a warning
   if (length(gene_peaks) == 0) {
     warning(sprintf("No ATAC peak features available for gene %s", gene_name))
     return(NULL)
@@ -577,10 +607,12 @@ extract_gene_peak_features <- function(gene_name, peak_indices, smoothed_data) {
 
 # Extract HVG expression features (excluding target gene)
 extract_hvg_features <- function(gene_name, hvg_list, smoothed_data) {
+  # Predictor genes without the target, present in the smoothed RNA
   hvg_features <- setdiff(hvg_list, gene_name)
   all_gene_names <- rownames(smoothed_data$rna_log1p)
   hvg_features <- intersect(hvg_features, all_gene_names)
 
+  # None: NULL with a warning
   if (length(hvg_features) == 0) {
     warning(sprintf("No HVG features available for gene %s", gene_name))
     return(NULL)
@@ -596,6 +628,7 @@ extract_gene_expression <- function(gene_name, smoothed_data) {
   target_matrix <- if (!is.null(smoothed_data$target_rna_log1p)) smoothed_data$target_rna_log1p else smoothed_data$rna_log1p
   all_gene_names <- rownames(target_matrix)
 
+  # Target missing from the RNA data: NULL with a warning
   if (!gene_name %in% all_gene_names) {
     warning(sprintf("Gene %s not found in RNA data", gene_name))
     return(NULL)
@@ -603,6 +636,7 @@ extract_gene_expression <- function(gene_name, smoothed_data) {
   as.numeric(target_matrix[gene_name, ])
 }
 
+# Value made safe for a folder name (only letters, digits, _ . -)
 sanitize_path_component <- function(x) {
   safe <- gsub("[^A-Za-z0-9_.-]", "_", x)
   safe <- gsub("_+", "_", safe)
@@ -613,6 +647,7 @@ sanitize_path_component <- function(x) {
   safe
 }
 
+# Smoothed train, validation and test files of one target; error if any is missing
 load_target_specific_smoothed <- function(gene_set, gene_name) {
   safe_gene <- sanitize_path_component(gene_name)
   target_dir <- file.path(COMBINED_FEATURES_INPUT_DIR, "target_specific", gene_set, safe_gene)
@@ -637,6 +672,7 @@ load_target_specific_smoothed <- function(gene_set, gene_name) {
 # Build per-target genomic metadata used by the PyTorch exports
 # (feature_metadata.csv). TSS is strand-aware: start for +/unknown, end for -.
 build_target_gene_metadata <- function(gene_name, gene_annotation_set, gene_windows, gene_window_kb) {
+  # Annotation row of the gene; all values NA when missing
   gene_idx <- match(gene_name, gene_annotation_set$gene_name)
   if (is.na(gene_idx)) {
     warning(sprintf("No target gene annotation row found for %s", gene_name))
@@ -647,13 +683,16 @@ build_target_gene_metadata <- function(gene_name, gene_annotation_set, gene_wind
       gene_window_kb = gene_window_kb
     ))
   }
+  # Gene row and its window
   gene_row <- gene_annotation_set[gene_idx]
   window_idx <- match(gene_name, names(gene_windows))
   gene_window <- if (!is.na(window_idx)) gene_windows[window_idx] else gene_windows[0]
 
+  # TSS: end on the minus strand, otherwise start
   target_strand <- as.character(strand(gene_row))[1]
   target_tss <- if (identical(target_strand, "-")) end(gene_row)[1] else start(gene_row)[1]
 
+  # Position, strand, TSS and window of the target
   list(
     target_gene = gene_name,
     target_chr = as.character(seqnames(gene_row))[1],
@@ -679,6 +718,7 @@ for (set_name in names(gene_sets)) {
               set_name, length(gene_sets[[set_name]])))
   cat(paste(rep("-", 70), collapse = ""), "\n")
 
+  # Targets of the set
   target_genes <- gene_sets[[set_name]]
 
   # Create output directory for this gene set
@@ -690,6 +730,7 @@ for (set_name in names(gene_sets)) {
 
   # Filter gene annotations to target genes
   cat(sprintf("\nFiltering gene annotations to target genes...\n"))
+  # Annotation of the targets
   target_gene_idx <- which(gene_annotation$gene_name %in% target_genes)
   gene_annotation_set <- gene_annotation[target_gene_idx]
 
@@ -703,6 +744,7 @@ for (set_name in names(gene_sets)) {
   cat(sprintf("  Target genes with annotations: %d\n", length(gene_annotation_set)))
 
   # Check for missing genes
+  # Targets without annotation reported (first 10)
   missing_genes <- setdiff(target_genes, gene_annotation_set$gene_name)
   if (length(missing_genes) > 0) {
     cat(sprintf("  Warning: %d target genes lack annotations:\n", length(missing_genes)))
@@ -710,6 +752,7 @@ for (set_name in names(gene_sets)) {
     if (length(missing_genes) > 10) cat("    ... and", length(missing_genes) - 10, "more\n")
   }
 
+  # No annotated targets: set skipped
   if (length(gene_annotation_set) == 0) {
     cat(sprintf("ERROR: No genes in %s set have annotations. Skipping.\n", set_name))
     next
@@ -721,6 +764,7 @@ for (set_name in names(gene_sets)) {
   window_bp <- gene_window_kb * 1000
   # Strand-aware windows centred on each gene's TSS
   gene_windows <- promoters(gene_annotation_set, upstream = window_bp, downstream = window_bp)
+  # Windows named by gene
   gene_windows$gene_name <- gene_annotation_set$gene_name
   names(gene_windows) <- gene_annotation_set$gene_name
 
@@ -728,6 +772,7 @@ for (set_name in names(gene_sets)) {
 
   # Filter to variable peaks
   cat("\nFiltering peaks to variable features only...\n")
+  # Peak names from the assay row names when the ranges are unnamed; indices of the variable peaks
   peak_names <- names(peak_ranges)
   if (is.null(peak_names)) {
     peak_names <- rownames(seurat_obj[["ATAC"]])
@@ -735,6 +780,7 @@ for (set_name in names(gene_sets)) {
   }
   variable_peak_indices <- which(peak_names %in% variable_peaks)
 
+  # No variable peaks: all peaks used
   if (length(variable_peak_indices) == 0) {
     cat("  WARNING: No variable peaks found! Using all peaks instead.\n")
     peak_ranges_variable <- peak_ranges
@@ -743,6 +789,7 @@ for (set_name in names(gene_sets)) {
     peak_ranges_variable <- peak_ranges[variable_peak_indices]
   }
 
+  # Peaks used
   cat(sprintf("  Total peaks: %d\n", length(peak_ranges)))
   cat(sprintf("  Variable peaks used: %d (%.1f%%)\n",
               length(peak_ranges_variable),
@@ -756,6 +803,7 @@ for (set_name in names(gene_sets)) {
     next
   }
 
+  # Peak indices per gene (from the window overlaps)
   gene_to_peaks <- split(variable_peak_indices[queryHits(overlaps)], subjectHits(overlaps))
   names(gene_to_peaks) <- gene_windows$gene_name[as.integer(names(gene_to_peaks))]
 
@@ -767,6 +815,7 @@ for (set_name in names(gene_sets)) {
   cat(sprintf("  Min: %d\n", min(peaks_per_gene)))
   cat(sprintf("  Max: %d\n", max(peaks_per_gene)))
 
+  # Genes with at least min_peaks_per_gene peaks kept
   valid_genes <- names(gene_to_peaks)[peaks_per_gene >= min_peaks_per_gene]
   gene_to_peaks <- gene_to_peaks[valid_genes]
 
@@ -778,18 +827,22 @@ for (set_name in names(gene_sets)) {
   cat("\n=== Extracting peak features for each gene ===\n")
   cat("This may take a few minutes...\n\n")
 
+  # Features per gene; progress printed in 20 steps
   gene_features <- list()
   n_genes <- length(gene_to_peaks)
   progress_interval <- max(1, floor(n_genes / 20))
 
   for (i in seq_along(gene_to_peaks)) {
+    # Peaks of this gene
     gene_name <- names(gene_to_peaks)[i]
     peak_indices <- gene_to_peaks[[i]]
 
+    # Progress
     if (i %% progress_interval == 0 || i == n_genes) {
       cat(sprintf("  [%d/%d] %.1f%% complete\r", i, n_genes, 100 * i / n_genes))
     }
 
+    # Target position and window for the feature metadata
     target_gene_metadata <- build_target_gene_metadata(
       gene_name = gene_name,
       gene_annotation_set = gene_annotation_set,
@@ -797,7 +850,9 @@ for (set_name in names(gene_sets)) {
       gene_window_kb = gene_window_kb
     )
 
+    # Errors skip the gene with a warning
     tryCatch({
+      # Smoothed data: the target's own files in target-specific mode, otherwise the shared splits
       if (target_specific_metacells) {
         target_smoothed <- load_target_specific_smoothed(set_name, gene_name)
         smoothed_train_gene <- target_smoothed$train
@@ -838,11 +893,13 @@ for (set_name in names(gene_sets)) {
         stop("Target expression was missing after smoothing")
       }
 
+      # The target must not be a predictor
       if (any(colnames(train_hvgs) == gene_name)) {
         stop("Target gene found in HVG predictor matrix after extraction")
       }
 
       # Store in organized structure
+      # Features, target values and cells of each split, with feature names and target metadata
       gene_features[[gene_name]] <- list(
         gene_name = gene_name,
         n_peaks = ncol(train_peaks),
@@ -867,10 +924,12 @@ for (set_name in names(gene_sets)) {
   # ===== Quality control and summary =====
   cat("\n=== Feature Extraction Summary for", set_name, "===\n")
 
+  # Genes that failed dropped
   gene_features <- gene_features[!sapply(gene_features, is.null)]
 
   cat(sprintf("Successfully extracted features for %d genes\n", length(gene_features)))
 
+  # Peaks, RNA predictors and total features per gene
   if (length(gene_features) > 0) {
     n_peaks_per_gene <- sapply(gene_features, function(x) x$n_peaks)
     n_hvg_per_gene <- sapply(gene_features, function(x) x$n_hvg_features)
@@ -887,6 +946,7 @@ for (set_name in names(gene_sets)) {
                 min(n_total_per_gene), max(n_total_per_gene)))
 
     # Example output
+    # Sizes of the first gene as an example
     first_gene <- gene_features[[1]]
     cat(sprintf("\nExample: Gene '%s'\n", first_gene$gene_name))
     cat(sprintf("  Peak features: %d, HVG features: %d, Total: %d\n",
@@ -907,6 +967,7 @@ for (set_name in names(gene_sets)) {
 
   # Save metadata
   if (length(gene_features) > 0) {
+    # One row per gene: feature counts and cells per split
     feature_metadata <- data.frame(
       gene_name = names(gene_features),
       n_peaks = sapply(gene_features, function(x) x$n_peaks),
@@ -924,6 +985,7 @@ for (set_name in names(gene_sets)) {
   }
 
   # Save parameters
+  # Settings of this extraction
   params <- list(
     gene_set = set_name,
     sample_name = SAMPLE_NAME,
@@ -938,6 +1000,7 @@ for (set_name in names(gene_sets)) {
     target_specific_metacells = target_specific_metacells
   )
 
+  # Saved as feature_extraction_params.rds
   params_file <- file.path(set_output_dir, "feature_extraction_params.rds")
   saveRDS(params, params_file)
   cat(sprintf("Saved parameters: %s\n", params_file))
@@ -954,6 +1017,7 @@ cat("=== GENERATING DIAGNOSTIC PLOTS ===\n")
 cat(paste(rep("=", 70), collapse = ""), "\n\n")
 
 # Create plots directory
+# Plots folder (created if missing)
 plots_dir <- file.path(OUTPUT_FEATURES_DIR, "plots")
 if (!dir.exists(plots_dir)) {
   dir.create(plots_dir, recursive = TRUE)
@@ -961,6 +1025,7 @@ if (!dir.exists(plots_dir)) {
 cat("Plots directory:", plots_dir, "\n\n")
 
 # Load all gene sets for comparison
+# Saved features of every gene set, read back for the plots
 all_gene_features <- list()
 for (set_name in names(gene_sets)) {
   set_dir <- file.path(OUTPUT_FEATURES_DIR, set_name)
@@ -972,6 +1037,7 @@ for (set_name in names(gene_sets)) {
 }
 
 # Use primary gene set for detailed plots
+# First gene set used for the single-set plots
 main_set <- names(gene_sets)[1]
 gene_features <- all_gene_features[[main_set]]
 
@@ -984,6 +1050,7 @@ cat("Primary gene set for detailed plots:", main_set, "(", length(gene_features)
 cat("Creating Plot 1: Peaks per target gene distribution (all gene sets)...\n")
 
 # Combine data from all gene sets
+# Peaks per gene, all sets
 peaks_all_sets <- lapply(names(all_gene_features), function(set_name) {
   gf <- all_gene_features[[set_name]]
   data.frame(
@@ -995,9 +1062,11 @@ peaks_all_sets <- lapply(names(all_gene_features), function(set_name) {
 peaks_all_df <- do.call(rbind, peaks_all_sets)
 
 # Color palette for gene sets
+# One color per gene set
 set_colors <- colorblind_palette[1:length(all_gene_features)]
 names(set_colors) <- names(all_gene_features)
 
+# Histogram and density of peaks per gene by set
 p1 <- ggplot(peaks_all_df, aes(x = n_peaks, fill = gene_set)) +
   geom_histogram(aes(y = after_stat(density)), bins = 50,
                  alpha = 0.6, color = "white", position = "identity") +
@@ -1016,6 +1085,7 @@ p1 <- ggplot(peaks_all_df, aes(x = n_peaks, fill = gene_set)) +
   scale_x_continuous(expand = c(0, 0)) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.05)))
 
+# Saved as PNG and PDF
 save_plot(p1, file.path(plots_dir, "01_peaks_per_gene_distribution"),
                       width = 9, height = 6)
 cat("  ✓ Saved peaks per gene distribution (PNG + PDF)\n")
@@ -1026,6 +1096,7 @@ cat("  ✓ Saved peaks per gene distribution (PNG + PDF)\n")
 cat("Creating Plot 2: Total features per gene distribution (all gene sets)...\n")
 
 # Combine total features from all gene sets
+# Total, peak and RNA predictor counts per gene, all sets
 features_all_sets <- lapply(names(all_gene_features), function(set_name) {
   gf <- all_gene_features[[set_name]]
   data.frame(
@@ -1038,6 +1109,7 @@ features_all_sets <- lapply(names(all_gene_features), function(set_name) {
 })
 features_all_df <- do.call(rbind, features_all_sets)
 
+# Histogram and density of total features by set, medians dashed
 p2 <- ggplot(features_all_df, aes(x = n_total, fill = gene_set)) +
   geom_histogram(aes(y = after_stat(density)), bins = 50,
                  alpha = 0.6, color = "white", position = "identity") +
@@ -1068,12 +1140,14 @@ cat("  ✓ Saved total features comparison (PNG + PDF)\n")
 cat("Creating individual total features plots for each gene set...\n")
 
 individual_feature_plots <- list()
+# Rows of this set; panel letter
 for (i in seq_along(names(all_gene_features))) {
   set_name <- names(all_gene_features)[i]
   set_data <- features_all_df[features_all_df$gene_set == set_name, ]
 
   plot_letter <- letters[i]  # a, b, c, ...
 
+  # Histogram and density with median and range
   p_individual <- ggplot(set_data, aes(x = n_total)) +
     geom_histogram(aes(y = after_stat(density)), bins = 50,
                    fill = set_colors[set_name], color = "white", alpha = 0.8) +
@@ -1099,6 +1173,7 @@ for (i in seq_along(names(all_gene_features))) {
 
   individual_feature_plots[[set_name]] <- p_individual
 
+  # Saved as PNG and PDF
   save_plot(p_individual,
             file.path(plots_dir, sprintf("02%s_total_features_%s", plot_letter, set_name)),
             width = 8, height = 6)
@@ -1110,6 +1185,7 @@ for (i in seq_along(names(all_gene_features))) {
 # ----------------------------------------------------------------------------
 cat("Creating Plot 3: Feature breakdown by gene set...\n")
 
+# Long format: peak and RNA predictor counts per gene
 feature_breakdown <- reshape2::melt(features_all_df,
                                      id.vars = c("gene", "gene_set"),
                                      measure.vars = c("n_peaks", "n_hvg"),
@@ -1119,6 +1195,7 @@ feature_breakdown$feature_type <- factor(feature_breakdown$feature_type,
                                           levels = c("n_peaks", "n_hvg"),
                                           labels = c("ATAC Peaks", "HVG Features"))
 
+# Box per set and feature type
 p3 <- ggplot(feature_breakdown, aes(x = gene_set, y = count, fill = feature_type)) +
   geom_boxplot(alpha = 0.8, outlier.alpha = 0.3, position = position_dodge(0.8)) +
   scale_fill_manual(values = c("ATAC Peaks" = colorblind_palette[5],
@@ -1142,6 +1219,7 @@ cat("  ✓ Saved feature breakdown (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("Creating Plot 4: Cumulative peaks distribution...\n")
 
+# Cumulative share of genes by number of peaks, per set
 peaks_cumulative <- lapply(names(all_gene_features), function(set_name) {
   df <- peaks_all_df[peaks_all_df$gene_set == set_name, ]
   df <- df[order(df$n_peaks), ]
@@ -1150,6 +1228,7 @@ peaks_cumulative <- lapply(names(all_gene_features), function(set_name) {
 })
 peaks_cumulative_df <- do.call(rbind, peaks_cumulative)
 
+# Cumulative curve per set with the 50% line
 p4 <- ggplot(peaks_cumulative_df, aes(x = n_peaks, y = cumulative, color = gene_set)) +
   geom_line(linewidth = 1.5) +
   geom_hline(yintercept = 0.5, linetype = "dashed", color = "grey50") +
@@ -1175,9 +1254,11 @@ cat("Creating Plot 5: Peak distance to TSS...\n")
 
 # Calculate distances for a sample of genes
 set.seed(seed)
+# Up to 100 genes of the main set
 sample_genes <- sample(names(gene_features), min(100, length(gene_features)))
 
 distance_data <- lapply(sample_genes, function(gene_name) {
+  # Peak names of the gene
   gf <- gene_features[[gene_name]]
   peak_names <- gf$peak_names
 
@@ -1187,6 +1268,7 @@ distance_data <- lapply(sample_genes, function(gene_name) {
   if (is.null(tss) || is.na(tss)) return(NULL)
 
   # Parse peak positions
+  # Peak midpoint minus TSS for peaks on the gene's chromosome (peak names chr-start-end)
   distances <- sapply(peak_names, function(pn) {
     parts <- strsplit(pn, "-")[[1]]
     if (length(parts) >= 3) {
@@ -1202,12 +1284,15 @@ distance_data <- lapply(sample_genes, function(gene_name) {
     return(NA)
   })
 
+  # Distances in kb
   data.frame(gene = gene_name, distance_kb = distances / 1000)
 })
 
 distance_df <- do.call(rbind, distance_data)
+# Peaks on other chromosomes dropped
 distance_df <- distance_df[!is.na(distance_df$distance_kb), ]
 
+# Histogram of distances with the TSS marked
 p5 <- ggplot(distance_df, aes(x = distance_kb)) +
   geom_histogram(aes(y = after_stat(density)), bins = 100,
                  fill = colorblind_palette[2], color = "white", alpha = 0.8) +
@@ -1234,6 +1319,7 @@ cat("  ✓ Saved peak distance to TSS (PNG + PDF)\n")
 cat("Creating Plot 6: Target gene expression distribution...\n")
 
 # Sample gene expression values
+# Target values of the sampled genes by split
 expr_data <- lapply(sample_genes, function(gene_name) {
   gf <- gene_features[[gene_name]]
   data.frame(
@@ -1246,6 +1332,7 @@ expr_data <- lapply(sample_genes, function(gene_name) {
 })
 expr_df <- do.call(rbind, expr_data)
 
+# Density per split
 p6 <- ggplot(expr_df, aes(x = expression, fill = split)) +
   geom_density(alpha = 0.6, color = "black", linewidth = 0.3) +
   scale_fill_manual(values = split_colors_pub, name = "Data Split") +
@@ -1268,6 +1355,7 @@ cat("  ✓ Saved expression distribution by split (PNG + PDF)\n")
 cat("Creating Plot 7: Peak accessibility distribution...\n")
 
 # Get peak accessibility for sample genes
+# Training accessibility of up to 50 peaks of up to 20 genes
 peak_data <- lapply(sample_genes[1:min(20, length(sample_genes))], function(gene_name) {
   gf <- gene_features[[gene_name]]
   peak_vals <- as.vector(gf$train$X[, 1:min(gf$n_peaks, 50)])
@@ -1275,6 +1363,7 @@ peak_data <- lapply(sample_genes[1:min(20, length(sample_genes))], function(gene
 })
 peak_df <- do.call(rbind, peak_data)
 
+# Histogram and density
 p7 <- ggplot(peak_df, aes(x = accessibility)) +
   geom_histogram(aes(y = after_stat(density)), bins = 50,
                  fill = colorblind_palette[3], color = "white", alpha = 0.8) +
@@ -1296,6 +1385,7 @@ cat("  ✓ Saved peak accessibility distribution (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("Creating Plot 8: Feature composition per gene...\n")
 
+# Peak and RNA predictor counts per gene, long format
 feature_comp <- data.frame(
   gene = names(gene_features),
   peaks = sapply(gene_features, function(x) x$n_peaks),
@@ -1310,6 +1400,7 @@ feature_comp_long$feature_type <- factor(feature_comp_long$feature_type,
                                           labels = c("ATAC Peaks", "HVG Expression"))
 
 # Order genes by total features
+# Genes ordered by total features; the 15 lowest and 15 highest shown
 gene_order <- feature_comp$gene[order(feature_comp$peaks + feature_comp$hvg)]
 feature_comp_long$gene <- factor(feature_comp_long$gene, levels = gene_order)
 
@@ -1318,6 +1409,7 @@ n_show <- min(30, length(gene_features))
 genes_to_show <- c(head(gene_order, n_show/2), tail(gene_order, n_show/2))
 feature_comp_subset <- feature_comp_long[feature_comp_long$gene %in% genes_to_show, ]
 
+# Stacked bar per gene
 p8 <- ggplot(feature_comp_subset, aes(x = gene, y = count, fill = feature_type)) +
   geom_bar(stat = "identity", alpha = 0.9) +
   scale_fill_manual(values = c("ATAC Peaks" = colorblind_palette[5],
@@ -1344,6 +1436,7 @@ cat("Creating Plot 9: Peak-expression correlation...\n")
 
 # Calculate correlation between peaks and expression for sample genes
 cor_data <- lapply(sample_genes[1:min(50, length(sample_genes))], function(gene_name) {
+  # Training correlation of each of the first 20 peaks with the target, up to 50 genes
   gf <- gene_features[[gene_name]]
   n_peaks_use <- min(gf$n_peaks, 20)
 
@@ -1357,9 +1450,11 @@ cor_data <- lapply(sample_genes[1:min(50, length(sample_genes))], function(gene_
     correlation = cors
   )
 })
+# Missing correlations dropped
 cor_df <- do.call(rbind, cor_data)
 cor_df <- cor_df[!is.na(cor_df$correlation), ]
 
+# Histogram and density with zero and the median marked
 p9 <- ggplot(cor_df, aes(x = correlation)) +
   geom_histogram(aes(y = after_stat(density)), bins = 50,
                  fill = colorblind_palette[7], color = "white", alpha = 0.8) +
@@ -1389,12 +1484,14 @@ cat("  ✓ Saved peak-expression correlation (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("Creating Plot 10: Cells per split...\n")
 
+# Cells per split
 split_counts <- data.frame(
   split = c("train", "validation", "test"),
   cells = as.integer(split_cell_counts[c("train", "validation", "test")])
 )
 split_counts$split <- factor(split_counts$split, levels = c("train", "validation", "test"))
 
+# Bar per split labeled with the count
 p10 <- ggplot(split_counts, aes(x = split, y = cells, fill = split)) +
   geom_col(alpha = 0.9, color = "black", linewidth = 0.5) +
   geom_text(aes(label = format(cells, big.mark = ",")),
@@ -1420,6 +1517,7 @@ cat("  ✓ Saved cells per split (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("Creating Plot 11: Feature dimensions summary (all gene sets)...\n")
 
+# Peak, RNA predictor and total counts per gene, all sets
 feature_dims_all <- lapply(names(all_gene_features), function(set_name) {
   gf <- all_gene_features[[set_name]]
   data.frame(
@@ -1437,6 +1535,7 @@ feature_dims_df <- do.call(rbind, feature_dims_all)
 feature_dims_df$type <- factor(feature_dims_df$type,
                                 levels = c("Peak Features", "HVG Features", "Total Features"))
 
+# Box per feature type and set
 p11 <- ggplot(feature_dims_df, aes(x = type, y = count, fill = gene_set)) +
   geom_boxplot(alpha = 0.8, outlier.alpha = 0.3, position = position_dodge(0.8)) +
   scale_fill_manual(values = set_colors, name = "Gene Set") +
@@ -1459,6 +1558,7 @@ cat("  ✓ Saved feature dimensions boxplot (PNG + PDF)\n")
 cat("Creating Plot 12: Peak accessibility heatmap...\n")
 
 # Select top 8 genes with most peaks
+# 8 genes with the most peaks; mean training accessibility of their first 15 peaks
 top_genes <- names(sort(sapply(gene_features, function(x) x$n_peaks), decreasing = TRUE)[1:min(8, length(gene_features))])
 
 # Create heatmap data
@@ -1475,6 +1575,7 @@ heatmap_data <- lapply(top_genes, function(gene_name) {
 })
 heatmap_df <- do.call(rbind, heatmap_data)
 
+# Tiles per gene and peak
 p12 <- ggplot(heatmap_df, aes(x = peak, y = gene, fill = accessibility)) +
   geom_tile(color = "white", linewidth = 0.5) +
   scale_fill_viridis(option = "plasma", name = "Mean\nAccessibility") +
@@ -1497,6 +1598,7 @@ cat("  ✓ Saved peak accessibility heatmap (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("Creating Plot 13: Gene set comparison...\n")
 
+# Genes, median peaks and median total features per set
 set_summary <- data.frame(
   gene_set = names(all_gene_features),
   n_genes = sapply(all_gene_features, length),
@@ -1504,6 +1606,7 @@ set_summary <- data.frame(
   median_total = sapply(all_gene_features, function(gf) median(sapply(gf, function(x) x$n_total_features)))
 )
 
+# Long format with display labels
 set_summary_long <- reshape2::melt(set_summary, id.vars = "gene_set",
                                     variable.name = "metric",
                                     value.name = "value")
@@ -1511,6 +1614,7 @@ set_summary_long$metric <- factor(set_summary_long$metric,
                                    levels = c("n_genes", "median_peaks", "median_total"),
                                    labels = c("Number of Genes", "Median Peaks/Gene", "Median Total Features"))
 
+# Bar per set and metric
 p13 <- ggplot(set_summary_long, aes(x = gene_set, y = value, fill = gene_set)) +
   geom_col(alpha = 0.9, color = "black", linewidth = 0.5) +
   geom_text(aes(label = sprintf("%.0f", value)),
@@ -1538,12 +1642,14 @@ cat("  ✓ Saved gene set comparison (PNG + PDF)\n")
 cat("Creating Plot 14: Summary panel...\n")
 
 # Build summary for all gene sets
+# One line per set: genes and median peaks
 set_summary_text <- paste(sapply(names(all_gene_features), function(set_name) {
   gf <- all_gene_features[[set_name]]
   sprintf("  %s: %d genes, median %.0f peaks/gene",
           set_name, length(gf), median(sapply(gf, function(x) x$n_peaks)))
 }), collapse = "\n")
 
+# Text of the summary panel
 summary_text <- paste0(
   "FEATURE EXTRACTION SUMMARY\n\n",
   sprintf("Sample: %s\n\n", SAMPLE_NAME),
@@ -1562,6 +1668,7 @@ summary_text <- paste0(
   sprintf("  Median total features/gene: %.0f\n", median(sapply(gene_features, function(x) x$n_total_features)))
 )
 
+# Text-only plot of the summary
 p14 <- ggplot() +
   annotate("text", x = 0.5, y = 0.5, label = summary_text,
            hjust = 0.5, vjust = 0.5, size = 3.5, family = "mono") +
@@ -1578,6 +1685,7 @@ cat("  ✓ Saved summary panel (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("\nCreating combined PDF report...\n")
 
+# All plots in one PDF report; a device error only warns
 report_file <- file.path(plots_dir, "Step_040_Feature_Extraction_Report.pdf")
 report_saved <- FALSE
 report_device_open <- FALSE
@@ -1595,6 +1703,7 @@ tryCatch({
   text(0.5, 0.15, sprintf("Gene Sets: %s", paste(names(all_gene_features), collapse = ", ")), cex = 1)
 
   # Print all plots
+  # One page per plot
   print(p1)
   print(p2)
   # Print individual feature plots for each gene set
@@ -1625,6 +1734,7 @@ tryCatch({
           immediate. = TRUE)
 })
 
+# Report status
 if (report_saved) {
   cat("  ✓ Saved combined PDF report (vector graphics)\n")
 } else {
@@ -1632,6 +1742,7 @@ if (report_saved) {
 }
 
 cat("\n")
+# Plot folder and formats
 cat(" plots saved to:", plots_dir, "\n")
 cat("  - Each plot attempted as both .png (600 dpi) and .pdf (vector)\n")
 cat("  - Combined report: Step_040_Feature_Extraction_Report.pdf\n")
@@ -1640,6 +1751,7 @@ cat("  - Combined report: Step_040_Feature_Extraction_Report.pdf\n")
 # COMPLETION MESSAGE
 # ============================================================================
 cat("\n")
+# Completion banner
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 040 COMPLETE\n")
 cat("=", rep("=", 70), "\n\n", sep = "")
@@ -1647,6 +1759,7 @@ cat("=", rep("=", 70), "\n\n", sep = "")
 cat("Gene-specific ATAC peak features extracted successfully\n\n")
 
 cat("Summary by gene set:\n")
+# Genes saved per set
 for (set_name in names(gene_sets)) {
   set_output_dir <- file.path(OUTPUT_FEATURES_DIR, set_name)
   feature_file <- file.path(set_output_dir, "gene_specific_features.rds")
@@ -1658,6 +1771,7 @@ for (set_name in names(gene_sets)) {
 }
 
 cat("\nKey parameters:\n")
+# Settings and cells per split
 cat(sprintf("  - Sample: %s\n", SAMPLE_NAME))
 cat(sprintf("  - Gene window: ±%d kb from TSS\n", gene_window_kb))
 cat(sprintf("  - Min peaks per gene: %d\n", min_peaks_per_gene))
@@ -1668,6 +1782,7 @@ cat(sprintf("  - Train cells: %d\n", as.integer(split_cell_counts[["train"]])))
 cat(sprintf("  - Validation cells: %d\n", as.integer(split_cell_counts[["validation"]])))
 cat(sprintf("  - Test cells: %d\n", as.integer(split_cell_counts[["test"]])))
 
+# Leakage checks applied
 cat("\nData leakage prevention:\n")
 cat("  ✓ RNA predictor vocabulary computed from TRAINING data only\n")
 cat("  ✓ Variable ATAC peaks computed from TRAINING data only\n")
@@ -1678,6 +1793,7 @@ if (target_specific_metacells) {
 cat("  ✓ Feature selection does NOT use validation/test information\n")
 
 cat("\nPublication-ready plots (in plots/ subdirectory, PNG + PDF formats):\n")
+# Plot list
 cat("  01 - Peaks per gene distribution (all gene sets comparison)\n")
 cat("  02 - Total features per gene distribution (all gene sets comparison)\n")
 # List individual gene set plots

@@ -17,6 +17,7 @@ set -euo pipefail
 # This job's Slurm settings kept out of the jobs it submits
 for VAR in $(env | grep -oE '^SLURM[A-Z_]*'); do unset "$VAR"; done
 : "${SCMP_REPO:?Set SCMP_REPO to the paper_pipeline folder}"
+# Setup script, job-name pattern and start time
 SETUP=${SCMP_REPO}/run_scripts/sample_groups/heart_setup.sh
 PATTERN=HUMAN_HEART_RV
 START=$(date +%Y-%m-%dT%H:%M:%S)
@@ -35,6 +36,7 @@ wait_jobs() {
   echo "$(date): $1 done"
 }
 
+# Splits and targets, unless resuming
 if [ "${1:-}" != "--from-models" ] && [ "${1:-}" != "--from-bin-models" ]; then
   bash "$SETUP" tissue
   wait_jobs "tissue split"
@@ -43,6 +45,7 @@ if [ "${1:-}" != "--from-models" ] && [ "${1:-}" != "--from-bin-models" ]; then
   bash "$SETUP" union
 fi
 
+# Disk check, then the peak and bin models, unless resuming at the bin models
 if [ "${1:-}" != "--from-bin-models" ]; then
   # Stops if the expected output would take the fileset past its soft limit
   USED_GB=$(/usr/lpp/mmfs/bin/mmlsquota -j uzunlab --block-size G gpfs | awk '$2 == "FILESET" {print $3}')
@@ -53,6 +56,7 @@ if [ "${1:-}" != "--from-bin-models" ]; then
   bash "$SETUP" bins
 fi
 wait_jobs "peak models and bin models"
+# New models on the bin features
 bash "$SETUP" bin_models
 wait_jobs "XGBoost, MLP and ResNet on the bin features"
 echo "$(date): all heart runs finished"

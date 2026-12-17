@@ -67,6 +67,7 @@ train_linear_models <- function(X, y, alpha_values = c(0, 0.5, 1),
         lambda = lambda_seq
       )
       
+      # Store the CV fit and its two lambdas
       models[[model_name]] <- list(
         model = cv_fit,
         lambda_min = cv_fit$lambda.min,
@@ -131,6 +132,7 @@ train_random_forest <- function(X, y, n_trees = 500, mtry = NULL,
       seed = seed
     )
     
+    # Return the fit and its settings
     return(list(
       model = rf_fit,
       type = "ranger",
@@ -234,6 +236,7 @@ train_neural_network <- function(X_train, y_train, X_val = NULL, y_val = NULL,
     verbose = 0
   )
   
+  # Return the model, history and feature mask
   return(list(
     model = model,
     history = history,
@@ -402,11 +405,13 @@ train_all_models <- function(X_train, y_train, X_val = NULL, y_val = NULL,
 #' @export
 evaluate_all_models <- function(models, X_test, y_test) {
   
+  # One metric row per model
   results <- list()
   
   for (model_name in names(models)) {
     model_obj <- models[[model_name]]
     
+    # Predict and score on test data; warn if it fails
     tryCatch({
       preds <- predict_model(model_obj, X_test)
       metrics <- calculate_metrics(y_test, preds)
@@ -427,6 +432,7 @@ evaluate_all_models <- function(models, X_test, y_test) {
     })
   }
   
+  # Combine rows, or an empty table if none
   if (length(results) > 0) {
     return(do.call(rbind, results))
   } else {

@@ -12,6 +12,7 @@
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "figure_utils.R"))
 suppressPackageStartupMessages(library(ggrepel))
 
+# Output folder (FIG_OUT overrides the default)
 OUT <- Sys.getenv("FIG_OUT", unset = file.path(FIG_ROOT, "figures", "main", "Figure_2"))
 # Panels are saved at their printed size (placed at 100% in the figure): axis and legend text, point labels, title (pt)
 TEXT_PT <- 8
@@ -21,6 +22,7 @@ TITLE_PT <- 9
 TEXT_MM <- LABEL_PT / .pt
 RHO_MM <- TEXT_PT / .pt
 
+# Random forest median per whole tissue and per cell type, with their depth and variance measures
 tissue <- read.csv(file.path(TABLE_DIR, "main", "fig2_tissue_drivers.csv"))
 celltype <- read.csv(file.path(TABLE_DIR, "main", "fig2_celltype_drivers.csv"))
 
@@ -50,12 +52,14 @@ driver_panel <- function(d, x, x_label, title) {
 # a point); text as in Figure 3 (base 8 pt, plain centred titles)
 BOX_BASE <- 8
 box_title <- theme(plot.title = element_text(face = "plain", size = BOX_BASE + 2, hjust = 0.5))
+# Per-gene RNA-only test Spearman; tissues in colour order, models ordered by overall median
 rna <- read.csv(file.path(TABLE_DIR, "main", "fig2_source_data.csv"))
 rna$Tissue <- factor(rna$Tissue, levels = names(INTERNAL_TISSUE_COLOURS))
 rna$Model_label <- factor(rna$Model_label, levels = levels_by_median(rna$Model_label, rna$Spearman))
 save_panel_to(model_boxes(rna[rna$Level == "Tissue", ], "Spearman correlation distribution (whole tissues)",
                           y_label = "Spearman correlation per gene", base = BOX_BASE) + box_title,
               OUT, "fig2a_rna_tissues", 180, 75)
+# Cell-type rows and each cell type's median per model (points of panel b)
 ct <- rna[rna$Level == "Cell type", ]
 ct_medians <- ct %>% group_by(Dataset, Tissue, Label, Model_label) %>% summarise(Median = median(Spearman), .groups = "drop")
 # y axis down to the lowest whisker end (rounded down to 0.1); panel taller than a
@@ -68,7 +72,7 @@ save_panel_to(model_boxes(ct, "Spearman correlation distribution (cell types)",
                            fill = "white", colour = INK, position = position_jitter(width = 0.15, height = 0, seed = 1)),
               OUT, "fig2b_rna_celltypes", 180, 85)
 
-# c, d  drivers
+# c, d  drivers: whole tissues against median eta^2 (c), cell types against median between-subcluster share (d)
 save_panel_to(driver_panel(tissue, "Median_eta2", "Median target variance between cell types (log scale)",
                            "Whole tissues: cell-type variation"), OUT, "fig2c_rna_tissue_celltype_variation", 80, 85)
 save_panel_to(driver_panel(celltype, "Median_between_cluster_share",

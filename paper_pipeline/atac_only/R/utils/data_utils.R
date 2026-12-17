@@ -173,6 +173,7 @@ apply_qc_filters <- function(seurat_obj,
   
   n_after <- ncol(seurat_obj)
   
+  # Print cell counts before and after filtering
   cat(sprintf("\nCells before: %d\n", n_before))
   cat(sprintf("Cells after:  %d\n", n_after))
   cat(sprintf("Removed:      %d (%.1f%%)\n", n_before - n_after, 

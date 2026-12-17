@@ -14,8 +14,10 @@
 # All phases run from the paper_pipeline folder (SCMP_REPO).
 # Usage: SCMP_REPO=<paper_pipeline folder> bash heart_setup.sh inputs|configs|tissue|celltypes|union|models|bins|atac_bins_rerun|bin_models [--dry-run]
 
+# Stop on errors, unset variables and failed pipes; SCMP_REPO must be set
 set -euo pipefail
 : "${SCMP_REPO:?Set SCMP_REPO to the paper_pipeline folder}"
+# Run, results and preparation folders, manifest, code checkout, base config sample and fragment file
 PEAK=${SCMP_RUNS_ROOT}
 RESULTS=${SCMP_RESULTS_ROOT}
 NEW_RESULTS=$RESULTS/TARGETS1000_2026-10-22
@@ -24,6 +26,7 @@ MANIFEST=$PREP/heart_rv_manifest.tsv
 MAIN_REPO=${SCMP_REPO}
 BASE=PBMC_10K_D1_All
 FRAGMENTS=${SCMP_DATA_ROOT}/HUMAN_HEART_RV_ENCODE/fragments_atac_barcodes.tsv.gz
+# Phase and --dry-run
 PHASE="${1:?Give the phase: inputs, configs, tissue, celltypes, union, models, bins or bin_models}"
 EXTRA=()
 [ "${2:-}" = "--dry-run" ] && EXTRA+=(--dry-run)
@@ -50,10 +53,12 @@ case "$PHASE" in
     # Input objects written under the redesign's processed folder
     OPTIONS=(--job-name=build_HUMAN_HEART_RV --output="$PREP/logs/build_heart_%A_%a.log" --error="$PREP/logs/build_heart_%A_%a.err"
              --export=ALL,MANIFEST=$MANIFEST,SCMP_PROCESSED_DIR=$NEW_RESULTS/scRNA_scATAC/data/processed)
+    # Whole tissue first, then the cell types after it succeeds
     FIRST=$(sbatch --parsable --array=1 "${OPTIONS[@]}" "${SCMP_REPO}/dataset_preparation/run_build_inputs.sbatch")
     REST=$(sbatch --parsable --array=2-"$N_ROWS" --dependency=afterok:"$FIRST" "${OPTIONS[@]}" "${SCMP_REPO}/dataset_preparation/run_build_inputs.sbatch")
     echo "tissue input object: $FIRST; cell-type input objects: $REST" ;;
   configs)
+    # Config of each context and arm, copied from the base tissue
     for CONTEXT in $TISSUE $CELL_TYPES; do
       for ARM in scRNA_scATAC scRNA_only scATAC_only; do
         SRC=$PEAK/TARGETS1000/$ARM/configs/$BASE/config.R
@@ -84,12 +89,14 @@ case "$PHASE" in
       done
     done ;;
   tissue|celltypes)
+    # Whole tissue, or the cell types comma-separated; then step 2 (data split)
     CONTEXTS=$TISSUE
     [ "$PHASE" = celltypes ] && CONTEXTS=$(echo $CELL_TYPES | tr ' ' ',')
     cd "$SCMP_REPO"
     bash combined/submit_datasets.sh --settings "$PEAK/TARGETS1000/scRNA_scATAC/jobs/settings/combined_submit_settings.sh" \
       --datasets "$CONTEXTS" --start-step 2 --stop-step 2 "${EXTRA[@]}" ;;
   union)
+    # R environment
     E=${SCMP_R_ENV}
     LC_ALL=C.UTF-8 R_LIBS=$E/lib/R/library R_LIBS_USER=$E/lib/R/library R_LIBS_SITE="" "$E/bin/Rscript" -e '
       a <- commandArgs(TRUE); dir <- a[1]; tissue <- a[2]; cts <- a[-(1:2)]
@@ -101,6 +108,7 @@ case "$PHASE" in
       cat(sprintf("%s: %d union targets from %d cell types\n", tissue, length(union_genes), length(cts)))' \
       "$NEW_RESULTS/scRNA_scATAC/data/processed/target_genes" "$TISSUE" $CELL_TYPES ;;
   models)
+    # Cell types, comma-separated
     CONTEXTS=$(echo $CELL_TYPES | tr ' ' ',')
     cd "$SCMP_REPO"
     # Whole tissue on the memory nodes, cell types on the compute nodes
@@ -146,6 +154,7 @@ ARMS
     # XGBoost, MLP and ResNet on the finished bin features; whole tissue on the memory nodes
     DATASETS=$(echo $TISSUE $CELL_TYPES | tr ' ' ',')
     CONTEXTS=$(echo $CELL_TYPES | tr ' ' ',')
+    # Bin overlay configs for all contexts
     E=${SCMP_R_ENV}
     LC_ALL=C.UTF-8 LANG=C.UTF-8 R_LIBS=$E/lib/R/library R_LIBS_USER=$E/lib/R/library R_LIBS_SITE="" \
       "$E/bin/Rscript" "${SCMP_REPO}/run_scripts/bins_runs/make_bin_overlay_configs.R" "$DATASETS" "$PEAK/TARGETS1000"

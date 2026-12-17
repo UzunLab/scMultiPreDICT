@@ -11,13 +11,16 @@
 #   ./submit_shap.sh --config /path/config.R --genes Sox2,Larp1b --backend random_forest
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Folder of this script and the default settings file (SCMULTIPREDICT_SETTINGS overrides it)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_DIR="$SCRIPT_DIR"
 DEFAULT_SETTINGS_FILE="${PIPELINE_DIR}/submit_settings.sh"
 SETTINGS_FILE="${SCMULTIPREDICT_SETTINGS:-$DEFAULT_SETTINGS_FILE}"
 
+# Defaults of the options
 DRY_RUN=false
 SPECIFIC_DATASETS=""
 CONFIG_PATH_SINGLE=""
@@ -34,6 +37,7 @@ SHAP_NSAMPLES_ARG=""
 SHAP_TOP_N_ARG=""
 ARRAY_CONCURRENCY=""
 
+# Print the usage
 usage() {
     cat << 'USAGE'
 SHAP Submission - RNA-only
@@ -65,6 +69,7 @@ Examples:
 USAGE
 }
 
+# Read each option and its value
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run)
@@ -111,12 +116,14 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Load the settings file
 if [ ! -f "$SETTINGS_FILE" ]; then
     echo "ERROR: Settings file not found: $SETTINGS_FILE"
     exit 1
 fi
 source "$SETTINGS_FILE"
 
+# Resources of the SHAP and aggregation jobs; settings and options override the defaults
 SHAP_CPUS="${SHAP_CPUS:-4}"
 SHAP_MEM="${SHAP_MEM:-32G}"
 SHAP_TIME="${SHAP_TIME:-12:00:00}"
@@ -126,12 +133,14 @@ SHAP_AGG_CPUS="${SHAP_AGG_CPUS:-4}"
 SHAP_AGG_MEM="${SHAP_AGG_MEM:-16G}"
 SHAP_AGG_TIME="${SHAP_AGG_TIME:-02:00:00}"
 
+# Smaller resources when only replotting
 if $PLOT_ONLY; then
     SHAP_CPUS="${SHAP_REPLOT_CPUS:-2}"
     SHAP_MEM="${SHAP_REPLOT_MEM:-8G}"
     SHAP_TIME="${SHAP_REPLOT_TIME:-01:00:00}"
 fi
 
+# Activate conda to list the genes with R when no gene list was given
 if [ -z "$GENES_CSV" ] && [ -z "$GENE_FILE" ]; then
     CONDA_FOUND=false
     for conda_init in "$HOME/miniconda3/etc/profile.d/conda.sh" \
@@ -156,6 +165,7 @@ if [ -z "$GENES_CSV" ] && [ -z "$GENE_FILE" ]; then
     export R_LIBS_SITE=""
 fi
 
+# Collect the configs: one explicit config, the named samples, or every config under CONFIGS_DIR
 CONFIG_FILES=()
 if [ -n "$CONFIG_PATH_SINGLE" ]; then
     if [ ! -f "$CONFIG_PATH_SINGLE" ]; then
@@ -192,6 +202,7 @@ else
     fi
 fi
 
+# Print the plan
 echo ""
 echo "SHAP submission plan"
 echo "  Pipeline dir:  $PIPELINE_DIR"
@@ -212,13 +223,16 @@ if $PLOT_ONLY; then
 fi
 echo ""
 
+# One SHAP array per config
 for config_path in "${CONFIG_FILES[@]}"; do
+    # Sample name, log folder and gene list file of this config
     dataset_name="$(basename "$(dirname "$config_path")")"
     log_suffix="shap_${BACKEND}_${GENE_SET}"
     dataset_log_dir="${LOG_BASE_DIR}/${dataset_name}/${log_suffix}"
     gene_list_file="${dataset_log_dir}/genes_${BACKEND}_${GENE_SET}.txt"
     mkdir -p "$dataset_log_dir"
 
+    # Gene list from --genes, --gene-file, or the targets listed by 07_shap_feature_importance.R
     if [ -n "$GENES_CSV" ]; then
         printf '%s\n' "$GENES_CSV" | tr ',' '\n' | sed '/^[[:space:]]*$/d' > "$gene_list_file"
     elif [ -n "$GENE_FILE" ]; then
@@ -238,12 +252,14 @@ for config_path in "${CONFIG_FILES[@]}"; do
         "${list_cmd[@]}" > "$gene_list_file"
     fi
 
+    # Stop if the gene list is empty
     n_genes="$(wc -l < "$gene_list_file" | tr -d '[:space:]')"
     if [ "$n_genes" -eq 0 ]; then
         echo "ERROR: No genes found for ${dataset_name} (${GENE_SET})"
         exit 1
     fi
 
+    # One array task per gene, with an optional throttle
     array_spec="1-${n_genes}"
     if [ -n "$SHAP_ARRAY_CONCURRENCY" ]; then
         array_spec="${array_spec}%${SHAP_ARRAY_CONCURRENCY}"
@@ -253,6 +269,7 @@ for config_path in "${CONFIG_FILES[@]}"; do
     echo "  Config:    $config_path"
     echo "  Gene list: $gene_list_file ($n_genes genes)"
 
+    # Per-gene SHAP runner, or the replot runner with --plot-only
     runner_script="${PIPELINE_DIR}/slurm/run_shap.sbatch"
     job_prefix="shap"
     if $PLOT_ONLY; then
@@ -260,6 +277,7 @@ for config_path in "${CONFIG_FILES[@]}"; do
         job_prefix="shap_replot"
     fi
 
+    # sbatch options of the array
     sbatch_args=(
         --job-name="${job_prefix}_${BACKEND}_${GENE_SET}_${dataset_name}"
         -p "$PARTITION"
@@ -275,6 +293,7 @@ for config_path in "${CONFIG_FILES[@]}"; do
         "$runner_script"
     )
 
+    # Print the command on a dry run, else submit and keep the job ID
     if $DRY_RUN; then
         echo "  [DRY RUN] sbatch ${sbatch_args[*]}"
         array_job_id="DRY_ARRAY"
@@ -284,6 +303,7 @@ for config_path in "${CONFIG_FILES[@]}"; do
         echo "  SHAP array job: $array_job_id"
     fi
 
+    # Optional aggregation job that waits for the array
     if $AGGREGATE; then
         agg_args=(
             --job-name="shap_agg_${BACKEND}_${GENE_SET}_${dataset_name}"
@@ -299,10 +319,12 @@ for config_path in "${CONFIG_FILES[@]}"; do
             "${PIPELINE_DIR}/slurm/run_shap_aggregate.sbatch"
         )
 
+        # Start only after every array task succeeds
         if [ "$array_job_id" != "DRY_ARRAY" ]; then
             agg_args=(--dependency="afterok:${array_job_id}" "${agg_args[@]}")
         fi
 
+        # Print the command on a dry run, else submit
         if $DRY_RUN; then
             echo "  [DRY RUN] sbatch ${agg_args[*]}"
         else

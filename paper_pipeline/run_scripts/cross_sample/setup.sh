@@ -12,8 +12,10 @@
 # Phase "reverse":   after "pairs": reverse transfer and RNA-only baselines on the same consensus features.
 # Usage: SCMP_REPO=<paper_pipeline folder> [ONLY=<regex of contexts>] bash setup.sh configs|tissue|celltypes|pairs|reverse [--dry-run]
 
+# Stop on errors, unset variables and failed pipes; SCMP_REPO must be set
 set -euo pipefail
 : "${SCMP_REPO:?Set SCMP_REPO to the paper_pipeline folder}"
+# Run and results folders, cross-sample manifest, code checkout and combined settings
 PEAK=${SCMP_RUNS_ROOT}
 RESULTS=${SCMP_RESULTS_ROOT}
 NEW_RESULTS=$RESULTS/TARGETS1000_2026-10-22
@@ -21,6 +23,7 @@ PROCESSED=$NEW_RESULTS/scRNA_scATAC/data/processed
 MANIFEST=$RESULTS/DATASET_PREP_2026-11-04/crosssample_manifest.tsv
 MAIN_REPO=${SCMP_REPO}
 SETTINGS=$PEAK/TARGETS1000/scRNA_scATAC/jobs/settings/combined_submit_settings.sh
+# Phase and --dry-run
 PHASE="${1:?Give the phase: configs, tissue, celltypes or pairs}"
 EXTRA=()
 [ "${2:-}" = "--dry-run" ] && EXTRA+=(--dry-run)
@@ -49,15 +52,19 @@ target_file() {
 
 case "$PHASE" in
   configs)
+    # Configs of each test context and arm
     for CONTEXT in $CONTEXTS; do
+      # Whole tissue, reference and its target list; stop if the list is missing
       TISSUE=$(tissue_of "$CONTEXT"); REF=$(reference_of "$CONTEXT"); TARGETS=$(target_file "$REF")
       [ -f "$TARGETS" ] || { echo "Reference target list not found: $TARGETS"; exit 1; }
       for ARM in scRNA_scATAC scRNA_only scATAC_only; do
+        # Source config of this arm and the new config path
         SRC=$PEAK/$ARM/configs/$(column_of "$CONTEXT" config_from)/config.R
         DST=$PEAK/TARGETS1000/$ARM/configs/$CONTEXT/config.R
         mkdir -p "$(dirname "$DST")"
         # Results paths of all three arms moved under TARGETS1000_2026-10-22
-        sed -E "s#EWURA_ESI/(scRNA_scATAC|scRNA_only|scATAC_only)/#EWURA_ESI/TARGETS1000_2026-10-22/\1/#g" "$SRC" > "$DST"
+        sed -E "s#${RESULTS}/(scRNA_scATAC|scRNA_only|scATAC_only)/#${NEW_RESULTS}/\1/#g" "$SRC" > "$DST"
+        # Sample name, 1,000 targets, no saved models, 25 kb HVG window (combined), at least 1 peak per gene (ATAC arms), 32 cores and 32 genes per batch
         set_value "$DST" '^SAMPLE_NAME <- "[^"]*"' "SAMPLE_NAME <- \"$CONTEXT\""
         set_value "$DST" '^N_HVG_GENES <- [0-9]+' 'N_HVG_GENES <- 1000'
         set_value "$DST" '"SCMP_SAVE_TRAINED_MODELS", "TRUE"' '"SCMP_SAVE_TRAINED_MODELS", "FALSE"'
@@ -81,13 +88,16 @@ case "$PHASE" in
       done
     done ;;
   tissue|celltypes)
+    # Samples of the phase, comma-separated; then step 2 (data split)
     LIST=$(echo $TISSUES | tr ' ' ',')
     [ "$PHASE" = celltypes ] && LIST=$(echo $CELL_TYPES | tr ' ' ',')
     cd "$SCMP_REPO"
     bash combined/submit_datasets.sh --settings "$SETTINGS" --datasets "$LIST" --start-step 2 --stop-step 2 "${EXTRA[@]}" ;;
   pairs)
     cd "$SCMP_REPO"
+    # Split object of a sample
     split_rds() { echo "$PROCESSED/splits/$1/$1_seurat_obj_with_splits.rds"; }
+    # Consensus peaks, features and cross-sample models of each reference:test pair
     for TEST in $CONTEXTS; do
       REF=$(reference_of "$TEST")
       echo "===== $REF <-> $TEST"
@@ -99,6 +109,7 @@ case "$PHASE" in
   reverse)
     # After "pairs": test -> reference transfer and RNA-only baselines of both directions, on the pairs' consensus features
     cd "$SCMP_REPO"
+    # Forward and backward pair lists
     FORWARD=""; BACKWARD=""
     for TEST in $CONTEXTS; do REF=$(reference_of "$TEST"); FORWARD="$FORWARD,$REF:$TEST"; BACKWARD="$BACKWARD,$TEST:$REF"; done
     COMMON=(--settings "$SETTINGS" --gene-set HVG --models linear --model-mode refit --feature-arm peak_consensus --run-label peak_consensus)

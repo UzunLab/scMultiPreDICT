@@ -15,10 +15,12 @@
 #SBATCH --time=9-00:00:00
 
 set -euo pipefail
+# Unmatched globs expand to nothing
 shopt -s nullglob
 # This job's Slurm settings kept out of the jobs it submits
 for VAR in $(env | grep -oE '^SLURM[A-Z_]*'); do unset "$VAR"; done
 : "${SCMP_REPO:?Set SCMP_REPO to the paper_pipeline folder}"
+# Setup script, results folder, job-name pattern and start time
 SETUP=${SCMP_REPO}/run_scripts/sample_groups/lung_setup.sh
 RUN=${SCMP_RESULTS_ROOT}/TARGETS1000_2026-10-22
 PATTERN=HUMAN_LUNG
@@ -47,6 +49,7 @@ free_exports() {
   done
 }
 
+# Splits and targets, unless resuming
 if [ "${1:-}" != "--from-models" ] && [ "${1:-}" != "--from-bin-models" ]; then
   bash "$SETUP" tissue
   wait_jobs "tissue split"
@@ -55,6 +58,7 @@ if [ "${1:-}" != "--from-models" ] && [ "${1:-}" != "--from-bin-models" ]; then
   bash "$SETUP" union
 fi
 
+# Disk check, then the peak and bin models, unless resuming at the bin models
 if [ "${1:-}" != "--from-bin-models" ]; then
   # Stops if the expected output would take the fileset past its soft limit
   USED_GB=$(/usr/lpp/mmfs/bin/mmlsquota -j uzunlab --block-size G gpfs | awk '$2 == "FILESET" {print $3}')
@@ -66,6 +70,7 @@ if [ "${1:-}" != "--from-bin-models" ]; then
 fi
 wait_jobs "peak models and bin models"
 free_exports
+# New models on the bin features
 bash "$SETUP" bin_models
 wait_jobs "XGBoost, MLP and ResNet on the bin features"
 free_exports

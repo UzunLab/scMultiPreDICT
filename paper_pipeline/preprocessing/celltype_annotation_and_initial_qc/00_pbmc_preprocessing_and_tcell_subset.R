@@ -1,3 +1,10 @@
+# PBMC donor 1 source object: QC of the 10x PBMC 10k multiome sample (RNA and ATAC), clustering and SingleR labels.
+# The manuscript uses only the annotated whole-PBMC object (step 6 in README.md); the T-cell subset with MACS2 peaks
+# (steps 7-10) is not used.
+# Outputs: OUTPUT_DIR/seurat_obj/Human_PBMC_With_Cell_Annotations_Multiome_processed.rds and
+#   T_cells_seurat_multiome_processed.rds; T-cell and monocyte barcodes in OUTPUT_DIR/celltype_specific_barcodes
+# Usage: set INPUT_MATRIX_DIR, fragments_path and OUTPUT_DIR below, then Rscript 00_pbmc_preprocessing_and_tcell_subset.R
+
 # Load required libraries
 library(Seurat)
 library(ggplot2)
@@ -341,6 +348,7 @@ chrom_assay <-  CreateChromatinAssay(
 
 # 7. Attach the fragments (Required for calling peaks later) 
 seurat_subset[["ATAC"]] <- chrom_assay
+# Check the object and assay classes
 class(seurat_subset)
 class(seurat_subset[["ATAC"]])
 
@@ -350,9 +358,11 @@ print(seurat_subset)
 
 
 # Call peaks
+# Output folder of the peak call
 peaks_output_dir <- file.path(OUTPUT_DIR, "peaks_t_cells_output")
 dir.create(peaks_output_dir, recursive = TRUE, showWarnings = FALSE)
 
+# Call peaks on the T cells with MACS2
 peaks_subset <- CallPeaks(
   object = seurat_subset,
   assay = "ATAC",
@@ -361,6 +371,7 @@ peaks_subset <- CallPeaks(
   outdir = peaks_output_dir
 )
 
+# Keep standard chromosomes; drop blacklist regions when a blacklist_hg38_unified object exists
 peaks_subset <- keepStandardChromosomes(peaks_subset, pruning.mode = "coarse")
 if (exists("blacklist_hg38_unified")) {
   peaks_subset <- subsetByOverlaps(x = peaks_subset, ranges = blacklist_hg38_unified, invert = TRUE)
@@ -368,6 +379,7 @@ if (exists("blacklist_hg38_unified")) {
   message("blacklist_hg38_unified not found — skipping blacklist filtering")
 }
 
+# Count fragments in the new peaks
 frag <- Fragments(seurat_subset[["ATAC"]])[[1]]
 
 peak_counts <- FeatureMatrix(
@@ -376,6 +388,7 @@ peak_counts <- FeatureMatrix(
   cells = colnames(seurat_subset)
 )
 
+# Replace the ATAC assay with the new peak counts
 seurat_subset[["ATAC"]] <- CreateChromatinAssay(
   counts = peak_counts,
   fragments = frag,
@@ -385,6 +398,7 @@ seurat_subset[["ATAC"]] <- CreateChromatinAssay(
 
 DefaultAssay(seurat_subset) <- "ATAC"
 
+# Interactive checks of the new assay
 class(seurat_subset)
 class(seurat_subset[["ATAC"]])
 Fragments(seurat_subset[["ATAC"]])
@@ -409,6 +423,7 @@ cat(sprintf("Genes before: %d\n", n_genes_before))
 cat(sprintf("Genes after:  %d\n", n_genes_after))
 cat(sprintf("Genes removed: %d (%.1f%%)\n", n_genes_before - n_genes_after, 100 * (n_genes_before - n_genes_after) / n_genes_before))
 
+# Interactive checks of the final object and peak counts
 dim(seurat_subset)
 Assays(seurat_subset)
 
@@ -417,6 +432,7 @@ all(colnames(peak_counts)%in% valid_cells)
 head(colnames(Fragments(seurat_subset[["ATAC"]])[[1]]))
 
 
+# Save the T-cell object
 saveRDS(seurat_subset, file.path(seurat_output_dir, "T_cells_seurat_multiome_processed.rds"))
 
 message("T cell subset saved to: ", file.path(seurat_output_dir, "T_cells_seurat_multiome_processed.rds"))

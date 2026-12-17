@@ -9,16 +9,19 @@ source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE)
 
 suppressPackageStartupMessages({ library(Seurat); library(Signac); library(dplyr); library(tidyr); library(ggplot2) })
 
+# Input folder, fragment file, output folder and tumours
 DATA_DIR <- file.path(DATA_ROOT, "HUMAN_LUNG_ADENOCARCINOMA_GSE304587")
 FRAGMENTS <- file.path(DATA_DIR, "GSM9153532_atac_fragments.tsv.gz")
 OUT_DIR <- file.path(RESULTS_ROOT, "DATASET_PREP_2026-10-19/luad")
 SAMPLES <- c("T255", "T264")
 dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)
 
+# Join, compute and save the QC metrics of each tumour
 metrics <- list()
 for (s in SAMPLES) {
   rna <- readRDS(file.path(DATA_DIR, sprintf("GSE304587_%s_RNA.rds", s)))
   atac <- readRDS(file.path(DATA_DIR, sprintf("GSE304587_%s_ATAC.rds", s)))
+  # Stop unless both objects have the same cells
   stopifnot(identical(colnames(rna), colnames(atac)))
   # RNA counts with the authors' cell barcodes
   obj <- CreateSeuratObject(counts = GetAssayData(rna, assay = "RNA", layer = "counts"), assay = "RNA")
@@ -32,11 +35,13 @@ for (s in SAMPLES) {
   DefaultAssay(obj) <- "ATAC"
   obj <- NucleosomeSignal(obj)
   obj <- TSSEnrichment(obj, fast = TRUE)
+  # Save the unfiltered object and keep its per-cell metrics
   saveRDS(obj, file.path(OUT_DIR, sprintf("LUAD_%s_unfiltered.rds", s)))
   metrics[[s]] <- obj@meta.data %>% tibble::rownames_to_column("Cell") %>%
     select(Cell, Sample, nCount_RNA, nFeature_RNA, percent.mt, nCount_ATAC, nFeature_ATAC, nucleosome_signal, TSS.enrichment)
   rm(rna, atac, obj); invisible(gc())
 }
+# Per-cell metrics of both tumours
 metrics <- bind_rows(metrics)
 write.csv(metrics, file.path(OUT_DIR, "LUAD_qc_metrics_per_cell.csv"), row.names = FALSE)
 

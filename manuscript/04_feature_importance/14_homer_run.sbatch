@@ -15,17 +15,20 @@
 set -euo pipefail
 # Folder of the populations' peak files (SCMP_FIGURES_ROOT, by default SCMP_RESULTS_ROOT/MANUSCRIPT_FIGURES; sbatch passes the environment)
 ROOT="${SCMP_FIGURES_ROOT:-${SCMP_RESULTS_ROOT:?Set SCMP_RESULTS_ROOT (see manuscript/README.md)}/MANUSCRIPT_FIGURES}/tables/shap/homer_top_peaks"
+# Folder of HOMER's preparsed genome sequences
 PREPARSED=$ROOT/preparsed
 # Population and background of this task
 read -r CTX BG < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$1")
 # Genome of the population from populations.tsv (column 2)
 GENOME=$(awk -F'\t' -v c="$CTX" '$1 == c {print $2}' "$ROOT/populations.tsv")
+# Population folder and result folder
 D=$ROOT/$CTX
 OUT=$D/homer_$BG
 # Stop if this result exists
 [ -e "$OUT" ] && { echo "$OUT exists"; exit 1; }
 module load homer/4.10
 cd "$D"
+# Local: the population's background peaks; genome: HOMER's random background from the preparsed folder
 if [ "$BG" = local ]; then
   findMotifsGenome.pl foreground.bed "$GENOME" "$OUT" -size 200 -bg background.bed -nomotif -p 8 > "$OUT.log" 2>&1
 else

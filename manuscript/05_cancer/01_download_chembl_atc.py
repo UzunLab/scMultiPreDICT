@@ -12,6 +12,7 @@
 
 import csv, datetime, hashlib, json, os, re, time, urllib.parse, urllib.request
 
+# Resources folder; ChEMBL molecule endpoint; fields returned; names per request
 RES = os.path.join(os.environ["SCMP_DATA_ROOT"], "CANCER_TARGET_RESOURCES")
 API = "https://www.ebi.ac.uk/chembl/api/data/molecule.json"
 FIELDS = "molecule_chembl_id,pref_name,atc_classifications,molecule_hierarchy"
@@ -28,6 +29,7 @@ SALT_WORDS = {"ANHYDROUS", "HYDROCHLORIDE", "DIHYDROCHLORIDE", "MESYLATE", "DIME
 def get(params):
     """One ChEMBL API call (three attempts); returns the molecules."""
     url = API + "?" + urllib.parse.urlencode(params)
+    # Retry after 5, 10, 15 s; error after the third failure
     for attempt in range(3):
         try:
             with urllib.request.urlopen(url, timeout=120) as r:
@@ -42,6 +44,7 @@ def by_field(field, values):
     out = {}
     values = sorted(set(values))
     for i in range(0, len(values), BATCH):
+        # Key: upper-case preferred name or ChEMBL id; first molecule per key kept; short pause between requests
         for m in get({field + "__in": ",".join(values[i:i + BATCH]), "only": FIELDS, "limit": 1000}):
             key = (m["pref_name"] or "").upper() if field == "pref_name" else m["molecule_chembl_id"]
             out.setdefault(key, m)
@@ -52,6 +55,7 @@ def by_field(field, values):
 def strip_salt(name):
     """Name without trailing salt or form words."""
     words = name.split()
+    # Drop salt words from the end, keeping at least one word
     while len(words) > 1 and words[-1] in SALT_WORDS:
         words = words[:-1]
     return " ".join(words)
@@ -70,6 +74,7 @@ parents = by_field("molecule_chembl_id", [m["molecule_hierarchy"]["parent_chembl
                                           if not m["atc_classifications"] and m.get("molecule_hierarchy")])
 # (3) names without salt words, and their parents
 base = {d: strip_salt(d) for d in drugs}
+# Only names that changed are looked up again
 need = [b for d, b in base.items() if b != d]
 mol_base = by_field("pref_name", need)
 parents.update(by_field("molecule_chembl_id", [m["molecule_hierarchy"]["parent_chembl_id"] for m in mol_base.values()
@@ -80,6 +85,7 @@ def atc_of(m, how):
     """ATC codes of a molecule or of its parent, with the lookup used."""
     if m is None:
         return None
+    # The molecule's own codes, else its parent's
     if m["atc_classifications"]:
         return m["molecule_chembl_id"], m["atc_classifications"], how
     p = parents.get((m.get("molecule_hierarchy") or {}).get("parent_chembl_id"))
@@ -88,6 +94,7 @@ def atc_of(m, how):
     return None
 
 
+# Output file named with today's date
 date = datetime.date.today().isoformat()
 out_dir = os.path.join(RES, "ChEMBL_ATC")
 os.makedirs(out_dir, exist_ok=True)
@@ -96,6 +103,7 @@ n_found = 0
 with open(out, "w", newline="") as f:
     w = csv.writer(f, delimiter="\t")
     w.writerow(["Drug", "ChEMBL_id", "ATC_source_id", "ATC", "Lookup"])
+    # One row per drug: exact-name lookup first, then the name without salt words
     for d in drugs:
         m = mol.get(d)
         hit = atc_of(m, "name") or atc_of(mol_base.get(base[d]), "base_name")

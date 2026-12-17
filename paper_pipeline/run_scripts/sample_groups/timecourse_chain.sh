@@ -4,8 +4,10 @@
 # Each phase waits until no time-course job is left in the queue and stops if one of them did not complete.
 # Usage: SCMP_REPO=<paper_pipeline folder> bash timecourse_chain.sh   (run in the background; log in DATASET_PREP_2026-11-03/logs)
 
+# Stop on errors, unset variables and failed pipes; SCMP_REPO must be set
 set -euo pipefail
 : "${SCMP_REPO:?Set SCMP_REPO to the paper_pipeline folder}"
+# Scripts folder, job-name pattern and start time
 P=${SCMP_REPO}/run_scripts/sample_groups
 PATTERN='E8\.0_rep1|E8\.5_rep1|E8\.75_rep1|build_timecourse'
 START=$(date +%Y-%m-%dT%H:%M:%S)
@@ -21,6 +23,7 @@ wait_jobs() {
   echo "$(date): $1 done"
 }
 
+# Splits of the whole tissues, then of the cell types, then the union targets and all models
 wait_jobs "input objects"
 bash "$P/timecourse_setup.sh" tissue
 wait_jobs "tissue splits"

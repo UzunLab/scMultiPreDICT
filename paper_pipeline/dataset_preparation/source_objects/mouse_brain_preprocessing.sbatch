@@ -8,6 +8,7 @@
 #SBATCH -c 8
 #SBATCH --mem=128G
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
 # Submit from this folder. Needs SCMP_DATA_ROOT and SCMP_SOURCE_ROOT (../README.md) and an R environment with Seurat,
@@ -17,9 +18,11 @@ set -euo pipefail
 #   sbatch --export=ALL,RUN_MODE=full,CELL_LABEL=largest mouse_brain_preprocessing.sbatch
 #   sbatch --export=ALL,RUN_MODE=qc_only,QC_MIN_COUNT_RNA=1500,QC_MAX_COUNT_ATAC=22000,QC_MIN_TSS_ENRICHMENT=4 mouse_brain_preprocessing.sbatch
 
+# Output root and the folder of the R script
 PROJECT_ROOT="${SCMP_SOURCE_ROOT:?Set SCMP_SOURCE_ROOT}"
 SCRIPT_DIR="$SLURM_SUBMIT_DIR"
 
+# Settings passed to the R script; each can be overridden with --export
 SAMPLE_NAME="${SAMPLE_NAME:-MOUSE_BRAIN}"
 RUN_MODE="${RUN_MODE:-full}"
 MTX_FILE="${MTX_FILE:-${SCMP_DATA_ROOT:?Set SCMP_DATA_ROOT}/MOUSE_BRAIN/filtered_feature_bc_matrix/matrix.mtx.gz}"
@@ -55,6 +58,7 @@ QC_MAX_FEATURES_ATAC="${QC_MAX_FEATURES_ATAC:-7500}"
 QC_MIN_TSS_ENRICHMENT="${QC_MIN_TSS_ENRICHMENT:-3}"
 QC_MAX_NUCLEOSOME_SIGNAL="${QC_MAX_NUCLEOSOME_SIGNAL:-1.0}"
 
+# Print the job details
 echo "============================================"
 echo "Job Information"
 echo "============================================"
@@ -70,6 +74,7 @@ echo "Peak Genome Size: $PEAK_CALLING_GENOME_SIZE"
 echo "Start Time: $(date)"
 echo "============================================"
 
+# Run the preprocessing with these settings
 Rscript "$SCRIPT_DIR/mouse_brain_preprocessing.R" \
   --sample-name="$SAMPLE_NAME" \
   --run-mode="$RUN_MODE" \

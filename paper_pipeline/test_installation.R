@@ -16,10 +16,12 @@
 cat("\nscMultiPreDICT manuscript-pipeline environment diagnostic\n")
 cat("========================================================\n\n")
 
+# Counts of passed and failed checks, and the warnings
 passed <- 0L
 failed <- 0L
 warnings <- character()
 
+# Print whether a package loads and its version; count it as passed, failed, or a warning when optional
 check_r_package <- function(package, required = TRUE) {
   available <- requireNamespace(package, quietly = TRUE)
   label <- if (available) "[OK]" else if (required) "[MISSING]" else "[OPTIONAL]"
@@ -33,6 +35,7 @@ check_r_package <- function(package, required = TRUE) {
 
 cat("R packages\n")
 cat("----------\n")
+# Required packages
 for (package in c(
   "Seurat", "Signac", "Matrix", "dplyr", "ggplot2", "glmnet", "ranger",
   "xgboost", "RANN", "GenomicRanges", "GenomeInfoDb", "IRanges", "S4Vectors"
@@ -44,6 +47,7 @@ for (package in c("EnsDb.Mmusculus.v79", "EnsDb.Hsapiens.v86")) check_r_package(
 
 cat("\nNative PyTorch environment used for manuscript MLP and ResNet\n")
 cat("-------------------------------------------------------------\n")
+# Python from PYTHON_BIN, else python on PATH; check that it imports numpy, pandas, scipy and torch
 python <- Sys.getenv("PYTHON_BIN", unset = Sys.which("python"))
 if (!nzchar(python)) {
   cat("  [MISSING] Python executable. Set PYTHON_BIN to test the PyTorch environment.\n")
@@ -65,6 +69,7 @@ if (!nzchar(python)) {
 
 cat("\nConfiguration templates\n")
 cat("-----------------------\n")
+# Config templates, with paths relative to paper_pipeline/
 for (template in c(
   "combined/R/config_template.R", "rna_only/R/config_template.R", "atac_only/R/config_template.R"
 )) {
@@ -79,6 +84,7 @@ for (template in c(
 
 cat("\nSummary\n")
 cat("-------\n")
+# Print the counts and warnings; exit with status 1 when a check failed
 cat(sprintf("Passed: %d\nFailed: %d\n", passed, failed))
 if (length(warnings)) cat(paste0("Warnings:\n  - ", paste(warnings, collapse = "\n  - "), "\n"))
 if (failed) quit(status = 1L)

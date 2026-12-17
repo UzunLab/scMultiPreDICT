@@ -9,8 +9,10 @@
 # directories for peak-based or genomewide-bin feature arms.
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Folders of this script, the repository and the combined arm, the default settings file and the shared Slurm runner (environment variables override them)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 COMBINED_DIR="${REPO_ROOT}/combined"
@@ -18,6 +20,7 @@ DEFAULT_SETTINGS_FILE="${SCRIPT_DIR}/submit_settings.sh"
 SETTINGS_FILE="${SCMULTIPREDICT_SETTINGS:-$DEFAULT_SETTINGS_FILE}"
 CROSS_SLURM_RUNNER="${CROSS_SLURM_RUNNER:-${COMBINED_DIR}/slurm/run_cross_dataset.sbatch}"
 
+# Defaults of the options
 DRY_RUN=false
 SPECIFIC_DATASETS=""
 TRAIN_DATASETS=""
@@ -36,6 +39,7 @@ MODEL_MODE="refit"
 INCLUDE_SELF=false
 ALLOW_SPECIES_MISMATCH=false
 
+# Print the usage
 usage() {
     cat << 'EOF'
 Cross-Dataset Pipeline Submission - ATAC-only
@@ -78,6 +82,7 @@ Notes:
 EOF
 }
 
+# Read each option and its value
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run)
@@ -125,6 +130,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Stop if the settings file is missing, else load it
 if [ ! -f "$SETTINGS_FILE" ]; then
     echo "ERROR: Settings file not found: $SETTINGS_FILE"
     echo ""
@@ -134,10 +140,12 @@ if [ ! -f "$SETTINGS_FILE" ]; then
 fi
 source "$SETTINGS_FILE"
 
+# TensorFlow environment from the settings when not given as an option
 if [ -z "$NN_TF_CONDA_ENV" ] && [ -n "${CROSS_NN_TF_CONDA_ENV:-}" ]; then
     NN_TF_CONDA_ENV="$CROSS_NN_TF_CONDA_ENV"
 fi
 
+# Stop if the runner or the configs folder is missing, or Rscript is not available
 if [ ! -f "$CROSS_SLURM_RUNNER" ]; then
     echo "ERROR: SLURM cross-dataset runner not found: $CROSS_SLURM_RUNNER"
     exit 1
@@ -158,6 +166,7 @@ if ! command -v Rscript >/dev/null 2>&1; then
     exit 1
 fi
 
+# Split a comma-separated string into a named array, trimming spaces and dropping empty items
 split_csv() {
     local value="$1"
     local -n out_ref="$2"
@@ -173,10 +182,12 @@ split_csv() {
     done
 }
 
+# Replace characters that are not safe in paths and collapse repeated "_"
 path_safe_label() {
     printf '%s' "$1" | sed -e 's/[^A-Za-z0-9_.-]/_/g' -e 's/__*/_/g'
 }
 
+# Map model aliases to linear or nn
 normalize_model() {
     local model="$1"
     model=$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]')
@@ -194,6 +205,7 @@ normalize_model() {
     esac
 }
 
+# Map model-mode aliases to refit or pretrained
 normalize_mode() {
     local mode
     mode=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -211,6 +223,7 @@ normalize_mode() {
     esac
 }
 
+# Map gene-set aliases to HVG, Random_genes, both or config
 normalize_gene_set() {
     local gene_set="$1"
     local gene_set_lower
@@ -235,6 +248,7 @@ normalize_gene_set() {
     esac
 }
 
+# Map feature-arm aliases to their folder names; other labels pass through
 normalize_feature_arm() {
     local feature_arm="$1"
     local feature_arm_lower
@@ -258,6 +272,7 @@ normalize_feature_arm() {
     esac
 }
 
+# Value of a setting, or of a fallback setting when the first is empty
 get_setting_with_fallback() {
     local primary="$1"
     local fallback="$2"
@@ -269,6 +284,7 @@ get_setting_with_fallback() {
     printf '%s' "$value"
 }
 
+# CPUs, memory, time and conda environment per model: CROSS_* settings, else the step 3 (linear) or step 4 (nn) settings
 get_model_cpus() {
     if [ "$1" = "linear" ]; then
         get_setting_with_fallback "CROSS_LINEAR_CPUS" "STEP_3_CPUS"
@@ -301,6 +317,7 @@ get_model_conda_env() {
     fi
 }
 
+# Absolute config path of a sample; stop if it is missing
 config_for_dataset() {
     local dataset="$1"
     local cfg="${CONFIGS_DIR}/${dataset}/config.R"
@@ -311,6 +328,7 @@ config_for_dataset() {
     realpath "$cfg"
 }
 
+# Output paths read from each sample's config, cached by sample
 declare -A META_FEATURE_DIR
 declare -A META_LINEAR_MODEL_DIR
 declare -A META_NN_MODEL_DIR
@@ -318,6 +336,7 @@ declare -A META_BASE_RESULTS_DIR
 declare -A META_DIMRED_SUFFIX
 declare -A META_CONFIG_FEATURE_ARM
 
+# Read the feature, model and results folders, the dimension-reduction suffix and the feature arm from a config with R (once per sample)
 load_config_meta() {
     local dataset="$1"
     if [ -n "${META_FEATURE_DIR[$dataset]:-}" ]; then
@@ -349,14 +368,17 @@ cat(paste(
 '
     )
 
+    # Split the tab-separated values
     local feature_dir="" linear_model_dir="" nn_model_dir="" base_results_dir="" dimred_suffix="" config_feature_arm=""
     IFS=$'\t' read -r feature_dir linear_model_dir nn_model_dir base_results_dir dimred_suffix config_feature_arm <<< "$meta"
 
+    # Stop if a required path is empty
     if [ -z "$feature_dir" ] || [ -z "$linear_model_dir" ] || [ -z "$nn_model_dir" ] || [ -z "$base_results_dir" ]; then
         echo "ERROR: Failed to resolve required ATAC-only paths from $cfg" >&2
         exit 1
     fi
 
+    # Cache the paths; default suffix atac and default arm peak_approach
     META_FEATURE_DIR[$dataset]="$feature_dir"
     META_LINEAR_MODEL_DIR[$dataset]="$linear_model_dir"
     META_NN_MODEL_DIR[$dataset]="$nn_model_dir"
@@ -365,6 +387,7 @@ cat(paste(
     META_CONFIG_FEATURE_ARM[$dataset]="${config_feature_arm:-peak_approach}"
 }
 
+# Feature folder of the requested arm: the config's folder when the arm is the config's, else a subfolder named after the arm
 resolve_atac_feature_dir() {
     local base_dir="$1"
     local requested_feature_arm="$2"
@@ -385,6 +408,7 @@ resolve_atac_feature_dir() {
     printf '%s' "${base_dir%/}/${requested_feature_arm}"
 }
 
+# Model folder of the requested arm: replace the arm folder at the end of the config's path, else add the arm as a subfolder
 resolve_atac_model_dir() {
     local model_dir="$1"
     local requested_feature_arm="$2"
@@ -405,6 +429,7 @@ resolve_atac_model_dir() {
     printf '%s/%s' "$model_dir" "$requested_feature_arm"
 }
 
+# Names of all samples with a config under CONFIGS_DIR
 collect_all_datasets() {
     local -n out_ref="$1"
     out_ref=()
@@ -416,6 +441,7 @@ collect_all_datasets() {
     shopt -u nullglob
 }
 
+# All ordered pairs within one sample list, skipping self pairs unless --include-self
 build_pairs_from_datasets() {
     local -n datasets_ref="$1"
     local -n pairs_ref="$2"
@@ -431,6 +457,7 @@ build_pairs_from_datasets() {
     done
 }
 
+# All train:test pairs of a train list and a test list, skipping self pairs unless --include-self
 build_pairs_from_train_test() {
     local -n train_ref="$1"
     local -n test_ref="$2"
@@ -447,6 +474,7 @@ build_pairs_from_train_test() {
     done
 }
 
+# Pairs from --pairs, the train and test lists, --datasets, or every sample
 declare -a PAIRS_TO_SUBMIT=()
 
 if [ -n "$EXPLICIT_PAIRS" ]; then
@@ -471,30 +499,36 @@ else
     build_pairs_from_datasets DATASET_LIST PAIRS_TO_SUBMIT
 fi
 
+# Stop if no pair is left
 if [ ${#PAIRS_TO_SUBMIT[@]} -eq 0 ]; then
     echo "ERROR: No dataset pairs were resolved." >&2
     exit 1
 fi
 
+# Requested models, mapped to linear or nn
 MODELS_NORM=()
 split_csv "$MODELS" MODEL_ITEMS
 for model in "${MODEL_ITEMS[@]}"; do
     MODELS_NORM+=("$(normalize_model "$model")")
 done
 
+# Normalize the mode, gene set and feature arm
 MODEL_MODE=$(normalize_mode "$MODEL_MODE")
 GENE_SET=$(normalize_gene_set "$GENE_SET")
 FEATURE_ARM=$(normalize_feature_arm "$FEATURE_ARM")
 
+# Path-safe run label and the species-mismatch flag passed to the runner
 RUN_LABEL_SAFE="$(path_safe_label "$RUN_LABEL")"
 ALLOW_SPECIES_MISMATCH_VALUE="false"
 if $ALLOW_SPECIES_MISMATCH; then
     ALLOW_SPECIES_MISMATCH_VALUE="true"
 fi
 
+# Account and partition from the Slurm environment, else the settings
 ACCOUNT_VALUE="${SLURM_ACCOUNT:-${SBATCH_ACCOUNT:-${ACCOUNT:-}}}"
 PARTITION_VALUE="${SLURM_PARTITION:-${SBATCH_PARTITION:-${PARTITION:-}}}"
 
+# Print the plan
 echo ""
 echo "╔══════════════════════════════════════════════════════════════╗"
 echo "║       scMultiPreDICT - Cross-Dataset Submission             ║"
@@ -520,28 +554,35 @@ echo ""
 
 TOTAL_JOBS=0
 
+# One job per pair and model
 for pair in "${PAIRS_TO_SUBMIT[@]}"; do
+    # Stop if a pair is not train:test
     if [[ "$pair" != *:* ]]; then
         echo "ERROR: Invalid pair '$pair'. Expected train:test" >&2
         exit 1
     fi
 
+    # Sample names and configs of the pair
     train_dataset="${pair%%:*}"
     test_dataset="${pair##*:}"
     train_config="$(config_for_dataset "$train_dataset")"
     test_config="$(config_for_dataset "$test_dataset")"
 
+    # Output paths of both samples
     load_config_meta "$train_dataset"
     load_config_meta "$test_dataset"
 
+    # Feature arm: the option, or the training sample's config arm
     feature_arm_label="$FEATURE_ARM"
     if [ "$feature_arm_label" = "config" ] || [ -z "$feature_arm_label" ]; then
         feature_arm_label="${META_CONFIG_FEATURE_ARM[$train_dataset]}"
     fi
 
+    # Feature folders of the arm for both samples
     train_feature_dir="$(resolve_atac_feature_dir "${META_FEATURE_DIR[$train_dataset]}" "$feature_arm_label" "${META_CONFIG_FEATURE_ARM[$train_dataset]}")"
     test_feature_dir="$(resolve_atac_feature_dir "${META_FEATURE_DIR[$test_dataset]}" "$feature_arm_label" "${META_CONFIG_FEATURE_ARM[$test_dataset]}")"
 
+    # Job label of the pair
     pair_label="$(path_safe_label "${train_dataset}_to_${test_dataset}")"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "  Pair:        ${train_dataset} -> ${test_dataset}"
@@ -549,6 +590,7 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
     echo "  Test:        $test_config"
     echo "  Feature arm: $feature_arm_label"
 
+    # Skip the pair if a feature folder is missing
     if [ ! -d "$train_feature_dir" ]; then
         echo "ERROR: train feature dir not found: $train_feature_dir" >&2
         echo ""
@@ -561,6 +603,7 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
     fi
 
     for model in "${MODELS_NORM[@]}"; do
+        # Resources and environment of this model; stop if any is unset
         cpus="$(get_model_cpus "$model")"
         mem="$(get_model_mem "$model")"
         time_limit="$(get_model_time "$model")"
@@ -571,6 +614,7 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
             exit 1
         fi
 
+        # Model family folder and saved model folder of the training sample for this model and arm
         model_family="LINEAR_AND_TREE_BASED"
         train_model_dir="$(resolve_atac_model_dir "${META_LINEAR_MODEL_DIR[$train_dataset]}" "$feature_arm_label" "${META_CONFIG_FEATURE_ARM[$train_dataset]}")"
         if [ "$model" = "nn" ]; then
@@ -578,17 +622,20 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
             train_model_dir="$(resolve_atac_model_dir "${META_NN_MODEL_DIR[$train_dataset]}" "$feature_arm_label" "${META_CONFIG_FEATURE_ARM[$train_dataset]}")"
         fi
 
+        # Pretrained mode needs the saved models
         if [ "$MODEL_MODE" != "refit" ] && [ ! -d "$train_model_dir" ]; then
             echo "ERROR: train model dir not found for ATAC-only $model: $train_model_dir" >&2
             continue
         fi
 
+        # Output folder under the training sample's results, with the run label and mode
         output_dir="${META_BASE_RESULTS_DIR[$train_dataset]}/models/CROSS_DATASET/${model_family}/${pair_label}/${META_DIMRED_SUFFIX[$train_dataset]}/${feature_arm_label}"
         if [ -n "$RUN_LABEL_SAFE" ]; then
             output_dir="${output_dir}/${RUN_LABEL_SAFE}"
         fi
         output_dir="${output_dir}/mode_${MODEL_MODE}"
 
+        # Log folder of the pair, arm and model, with the run label and mode when set
         log_dir="${LOG_BASE_DIR}/cross_dataset_atac_only/${pair_label}/${feature_arm_label}/${model}"
         if [ -n "$RUN_LABEL_SAFE" ]; then
             log_dir="${log_dir}/${RUN_LABEL_SAFE}"
@@ -598,6 +645,7 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
         fi
         mkdir -p "$log_dir"
 
+        # Variables the runner reads, passed through --export
         env_args=(
             "TRAIN_CONFIG_PATH=$train_config"
             "TEST_CONFIG_PATH=$test_config"
@@ -617,6 +665,7 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
             "ALLOW_SPECIES_MISMATCH=$ALLOW_SPECIES_MISMATCH_VALUE"
         )
 
+        # Optional gene cap and TensorFlow environment
         if [ -n "$MAX_GENES" ]; then
             env_args+=("MAX_GENES=$MAX_GENES")
         fi
@@ -624,11 +673,13 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
             env_args+=("NN_TF_CONDA_ENV=$NN_TF_CONDA_ENV")
         fi
 
+        # Join the variables into one --export value
         export_arg="ALL"
         for kv in "${env_args[@]}"; do
             export_arg+=",${kv}"
         done
 
+        # sbatch command, with partition, account and dependency when set
         sbatch_cmd=(
             sbatch
             --job-name "cross_atac_${model}_${pair_label}"
@@ -652,11 +703,13 @@ for pair in "${PAIRS_TO_SUBMIT[@]}"; do
         sbatch_cmd+=(--export "$export_arg")
         sbatch_cmd+=("$CROSS_SLURM_RUNNER")
 
+        # Print the output, feature and log folders
         printf "    -> %-6s output: %s\n" "$model" "$output_dir"
         printf "       Train features: %s\n" "$train_feature_dir"
         printf "       Test features:  %s\n" "$test_feature_dir"
         printf "       Logs: %s\n" "$log_dir"
 
+        # Print the command on a dry run, else submit
         if $DRY_RUN; then
             printf '       Command:'
             printf ' %q' "${sbatch_cmd[@]}"

@@ -69,6 +69,7 @@ cran_packages <- c(
 )
 
 cat("Installing CRAN packages...\n")
+# Install each missing CRAN package
 for (pkg in cran_packages) {
   if (!requireNamespace(pkg, quietly = TRUE)) {
     cat(sprintf("  Installing: %s\n", pkg))
@@ -81,6 +82,7 @@ for (pkg in cran_packages) {
 # ============================================================================
 # Bioconductor Packages
 # ============================================================================
+# Install BiocManager when missing
 if (!requireNamespace("BiocManager", quietly = TRUE)) {
   install.packages("BiocManager")
 }
@@ -94,6 +96,7 @@ bioc_packages <- c(
 )
 
 cat("\nInstalling Bioconductor packages...\n")
+# Install each missing Bioconductor package
 for (pkg in bioc_packages) {
   if (!requireNamespace(pkg, quietly = TRUE)) {
     cat(sprintf("  Installing: %s\n", pkg))
@@ -106,6 +109,7 @@ for (pkg in bioc_packages) {
 # ============================================================================
 # Species-Specific Packages
 # ============================================================================
+# Print the species packages
 cat("\n============================================\n")
 cat("Species-Specific Packages\n")
 cat("============================================\n")
@@ -132,6 +136,7 @@ if (!is.null(species_arg)) {
   species_choice <- "skip"
 }
 
+# Install the mouse or human annotation and genome packages; warn on failure
 if (tolower(species_choice) == "mouse") {
   cat("Installing mouse annotation packages...\n")
   tryCatch({
@@ -159,6 +164,7 @@ cat("\n============================================\n")
 cat("Verifying Installation\n")
 cat("============================================\n")
 
+# Packages that still cannot be loaded
 all_packages <- c(cran_packages, bioc_packages)
 missing <- c()
 
@@ -168,6 +174,7 @@ for (pkg in all_packages) {
   }
 }
 
+# Print them, or a success message
 if (length(missing) > 0) {
   cat("\nWARNING: The following packages failed to install:\n")
   cat(paste("  -", missing, collapse = "\n"), "\n")
@@ -182,6 +189,7 @@ if (length(missing) > 0) {
 cat("\n============================================\n")
 cat("Session Information\n")
 cat("============================================\n")
+# R version and platform
 cat(sprintf("R version: %s\n", R.version.string))
 cat(sprintf("Platform: %s\n", R.version$platform))
 

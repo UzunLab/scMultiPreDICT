@@ -14,7 +14,9 @@
 #SBATCH --time=12:00:00
 #SBATCH --output=lung_source_%j.log
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Submit folder, source library, own data folder, preparation folder and Python
 P="$SLURM_SUBMIT_DIR"
 SOURCE="${SCMP_ENCODE_RAW_DIR:?Set SCMP_ENCODE_RAW_DIR}/ENCODE_multiome_10x_raw/lung_adult/ENCDO528BHB_ENCBS709MGO"
 DATA="${SCMP_DATA_ROOT:?Set SCMP_DATA_ROOT}/HUMAN_LUNG_ENCODE"
@@ -35,4 +37,5 @@ if [ ! -f "$PREP/lung/atac_tiles/barcodes.tsv.gz" ]; then
   "$PY" "$P/04_lung_matrix_export.py"
 fi
 
+# Run the R step with this script's arguments
 Rscript "$P/06_lung_source.R" "$@"

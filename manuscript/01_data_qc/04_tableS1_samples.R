@@ -11,6 +11,7 @@
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "figure_utils.R"))
 suppressPackageStartupMessages(library(data.table))
 
+# Results of the 1,000-target runs; output folder of the final supplementary tables
 T1000 <- file.path(RESULTS_ROOT, "TARGETS1000_2026-10-22")
 OUT_DIR <- file.path(FIG_ROOT, "tables", "supplementary", "final")
 dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)
@@ -41,6 +42,7 @@ th <- fread(file.path(FIG_ROOT, "tables", "qc", "supp_table_qc_thresholds.csv"))
 samples <- merge(SAMPLES[, Order := .I], th[, !c("Label", "Group", "Source")], by = "Sample", all.x = TRUE, sort = FALSE)
 if (samples[, any(is.na(Cells_after_QC))]) stop("Sample without QC thresholds: ", paste(samples[is.na(Cells_after_QC), Sample], collapse = ", "))
 setorder(samples, Order)
+# Samples sheet: description, cell numbers and QC thresholds with display column names
 samples_out <- samples[, .(Analysis, Sample, Tissue, Species, Genome, Source, Accession,
                            `Cells before QC` = Cells_before_QC, `Cells after QC` = Cells_after_QC,
                            `RNA counts min` = RNA_counts_min, `RNA counts max` = RNA_counts_max,
@@ -61,6 +63,8 @@ pop_label <- function(ds, sample) {
   ct[ct == ""] <- "All"
   ifelse(ct %in% names(CT_NAMES), CT_NAMES[ct], gsub("_", " ", ct))
 }
+# Populations with RNA-only model results (BMMC not part of the manuscript), with their sample and display name; main-analysis
+# cell types take their label from INTERNAL_CONTEXTS
 t1000_ds <- list.dirs(file.path(T1000, "scRNA_only/results/models/LINEAR_AND_TREE_BASED"), full.names = FALSE, recursive = FALSE)
 pops <- data.table(Dataset = t1000_ds[!grepl("^BMMC", t1000_ds)])
 pops[, Sample := sample_of(Dataset)]
@@ -80,6 +84,7 @@ split_summary <- function(ds) {
   s <- fread(file.path(T1000, "scRNA_scATAC/data/processed/splits", ds, "split_summary.csv"))
   data.table(Train = s[split == "train", n_cells], Validation = s[split == "validation", n_cells], Test = s[split == "test", n_cells])
 }
+# Train, validation and test cells of each population
 pops <- pops[, split_summary(Dataset), by = .(Dataset, Sample, Population)]
 # Check against the rows of one RNA-only prediction file set, where the population has its own run
 pred <- pops[, {
@@ -102,15 +107,19 @@ pops <- merge(pops, cross, by = "Dataset", all.x = TRUE)
 
 # Cancer samples: one population each; splits from one RNA-only prediction file set, target genes = selected genes
 # (HPA unfavorable, detected in >= 10% of cells, >= 1 variable peak within 25 kb), as Supplementary Figure S29 (05_cancer/03_fig8_cancer.R)
+# Result folders of the cancer runs (first 100 targets and remaining targets), the model subfolder, and the target-table
+# prefix of each cancer
 CANCER_ROOTS <- c(RESULTS_ROOT, file.path(RESULTS_ROOT, "CANCER_REST_TARGETS_2026-11-07"))
 CANCER_SUB <- "pca/k20/all_expr_det10pct/rf100_seed123/Cancer_targets"
 CANCER <- c(Squamous_Carcinoma = "Sinonasal_SCC", LUAD = "LUAD")
+# Number of selected target genes of a cancer sample (detected in >= 10% of cells and >= 1 variable peak)
 selected_genes <- function(s) {
   a <- fread(file.path(RESULTS_ROOT, "CANCER_TARGETS_2026-10-20", "tables",
                        paste0(CANCER[[names(CANCER)[startsWith(s, names(CANCER))]]], "_HPA_unfavourable_annotated.csv")))
   pct <- a[[paste0("Pct_detected_", s)]]; peaks <- a[[paste0("N_variable_peaks_", s)]]
   sum(!is.na(pct) & pct >= 10 & !is.na(peaks) & peaks >= 1)
 }
+# One row per cancer sample: split cells from its first model folder that exists, and its selected target genes
 cancer <- rbindlist(lapply(SAMPLES[Analysis == "Cancer", Sample], function(s) {
   dirs <- file.path(CANCER_ROOTS, "scRNA_only/results/models/LINEAR_AND_TREE_BASED", s, CANCER_SUB)
   dirs <- dirs[dir.exists(dirs)]
@@ -131,6 +140,7 @@ chk <- merge(pops[Level == "Whole tissue", .(Sample, Cells)], samples[, .(Sample
 print(chk[, .(Sample, Cells, Cells_after_QC, Match = Cells == Cells_after_QC)])
 message("Main-analysis populations: ", pops[Analysis == "Main analysis", .N])
 
+# The two sheets of Table S1, also printed to the log
 fwrite(samples_out, file.path(OUT_DIR, "Supplementary_Table_S1_samples.csv"))
 fwrite(pops_out, file.path(OUT_DIR, "Supplementary_Table_S1_populations.csv"))
 print(samples_out[, 1:9]); print(pops_out, nrows = 200)

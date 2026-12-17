@@ -5,14 +5,17 @@
 #SBATCH --mem=64G
 #SBATCH --time=24:00:00
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Print the usage
 show_help() {
   cat <<'EOF'
 Run the peak-consensus prep/training pipeline inside a Slurm allocation.
 EOF
 }
 
+# Defaults of the options
 SETTINGS=""
 PAIR=""
 CONFIG_A=""
@@ -27,6 +30,7 @@ RUN_LABEL="peak_consensus"
 MODEL_MODE="pretrained"
 REPO_ROOT=""
 
+# Read each option and its value
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --settings)
@@ -92,6 +96,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Stop if a required option is empty
 require_arg() {
   local value="$1"
   local name="$2"
@@ -101,6 +106,7 @@ require_arg() {
   fi
 }
 
+# Stop if a file is missing
 require_file() {
   local path="$1"
   local label="$2"
@@ -110,6 +116,7 @@ require_file() {
   fi
 }
 
+# Stop unless a config sets the peak_consensus arm and this pair's consensus BED
 check_config_for_consensus() {
   local cfg="$1"
   local label="$2"
@@ -127,6 +134,7 @@ check_config_for_consensus() {
   fi
 }
 
+# Load conda's shell setup and activate the first environment set, then use its R library
 activate_env_if_possible() {
   if [[ -n "${CONDA_SH_PATH:-}" && -f "${CONDA_SH_PATH}" ]]; then
     # shellcheck disable=SC1090
@@ -160,6 +168,7 @@ activate_env_if_possible() {
   fi
 }
 
+# Print a command, then run it
 run_cmd() {
   printf '+'
   for arg in "$@"; do
@@ -169,6 +178,7 @@ run_cmd() {
   "$@"
 }
 
+# Steps of run_pipeline_peak_consensus.R: features only for refit, plus model training for pretrained
 steps_for_mode_and_models() {
   local model_mode="$1"
   local models="$2"
@@ -178,6 +188,7 @@ steps_for_mode_and_models() {
     return
   fi
 
+  # Which models were asked for
   local want_linear=0
   local want_nn=0
 
@@ -194,6 +205,7 @@ steps_for_mode_and_models() {
     esac
   done
 
+  # Step list for those models
   if [[ "${want_linear}" -eq 1 && "${want_nn}" -eq 1 ]]; then
     printf '1,2,3'
   elif [[ "${want_linear}" -eq 1 ]]; then
@@ -205,6 +217,7 @@ steps_for_mode_and_models() {
   fi
 }
 
+# Stop if a required option or file is missing
 require_arg "${SETTINGS}" "--settings"
 require_arg "${PAIR}" "--pairs"
 require_arg "${CONFIG_A}" "--config-a"
@@ -220,27 +233,34 @@ require_file "${CONFIG_B}" "Config B"
 require_file "${SEURAT_A}" "Seurat A"
 require_file "${SEURAT_B}" "Seurat B"
 
+# Pair must be A:B
 if [[ "${PAIR}" != *:* ]]; then
   echo "--pairs must look like A:B" >&2
   exit 1
 fi
 
+# Sample names and the consensus BED path
 DATASET_A="${PAIR%%:*}"
 DATASET_B="${PAIR##*:}"
 CONSENSUS_BED="${CONSENSUS_DIR}/consensus_peaks.bed.gz"
 
+# Steps to run
 CONSENSUS_STEPS="$(steps_for_mode_and_models "${MODEL_MODE}" "${MODELS}")"
 
+# Run from the repository root
 cd "${REPO_ROOT}"
 COMBINED_DIR="${REPO_ROOT}/combined"
 
+# Load the settings and activate the environment
 # shellcheck disable=SC1090
 source "${SETTINGS}"
 CONDA_ENV_NAME="${CONDA_ENV_NAME:-${CONSENSUS_PIPELINE_CONDA_ENV:-${CONDA_ENV_R:-}}}"
 activate_env_if_possible
 
+# Create the consensus folder
 mkdir -p "${CONSENSUS_DIR}"
 
+# Print the run details
 echo "Running peak-consensus prep on Slurm job ${SLURM_JOB_ID:-unknown}"
 echo "  Pair:            ${DATASET_A} -> ${DATASET_B}"
 echo "  Consensus dir:   ${CONSENSUS_DIR}"
@@ -252,12 +272,15 @@ echo "  External splits: ${EXTERNAL_SPLITS}"
 echo "  Consensus steps: ${CONSENSUS_STEPS}"
 echo "  Run label:       ${RUN_LABEL}"
 
+# Build the consensus peaks of the pair
 run_cmd Rscript "${REPO_ROOT}/combined/R/utils/extract_consensus_peaks.R"   --seurat-rep1 "${SEURAT_A}"   --seurat-rep2 "${SEURAT_B}"   --output-dir "${CONSENSUS_DIR}"   --label-rep1 "${DATASET_A}"   --label-rep2 "${DATASET_B}"
 
+# Consensus features (and models) for sample A, then sample B
 run_cmd Rscript "${COMBINED_DIR}/run_pipeline_peak_consensus.R"   --config "${CONFIG_A}"   --consensus-bed "${CONSENSUS_BED}"   --steps "${CONSENSUS_STEPS}"
 
 run_cmd Rscript "${COMBINED_DIR}/run_pipeline_peak_consensus.R"   --config "${CONFIG_B}"   --consensus-bed "${CONSENSUS_BED}"   --steps "${CONSENSUS_STEPS}"
 
+# Submit the cross-sample jobs on the peak_consensus arm
 run_cmd bash "${REPO_ROOT}/combined/submit_cross_datasets.sh" \
   --settings "${SETTINGS}" \
   --pairs "${PAIR}" \

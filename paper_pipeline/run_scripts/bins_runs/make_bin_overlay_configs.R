@@ -7,10 +7,12 @@
 
 # Folder variables (scmp_path) from dataset_preparation/paths.R
 source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])), "..", "..", "dataset_preparation", "paths.R"))
+# Code checkout and arguments
 REPO <- scmp_path("SCMP_REPO")
 args <- commandArgs(trailingOnly = TRUE)
 # Folder holding <arm folder>/configs (e.g. $SCMP_RUNS_ROOT/TARGETS1000)
 PEAK <- if (length(args) >= 2) args[2] else scmp_path("SCMP_RUNS_ROOT")
+# Arm folders and samples
 ARMS <- c(combined = "scRNA_scATAC", atac_only = "scATAC_only")
 datasets <- strsplit(args[1], ",")[[1]]
 
@@ -26,6 +28,7 @@ for (arm in names(ARMS)) {
     if (!file.exists(base_config)) { message("No ", arm, " config for ", ds, "; skipped"); next }
     # Overlay written to a temporary file by the runner's function, then kept in configs_bins
     tmp <- overlay_env$create_bin_overlay_config(base_config)
+    # Output path; create its folder and read the overlay
     out <- file.path(PEAK, ARMS[[arm]], "configs_bins", ds, "config.R")
     dir.create(dirname(out), recursive = TRUE, showWarnings = FALSE)
     overlay <- readLines(tmp)

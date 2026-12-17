@@ -11,6 +11,7 @@
 #      in DGIdb they map drugs to unrelated genes (e.g. BTK inhibitors to EFNB2, ALK inhibitors to HBEGF).
 # Inputs are downloaded by 01_download_external_data.sh. Usage: Rscript 02_build_cancer_target_lists.R
 
+# Packages for tables, Seurat/Signac and genomic ranges
 suppressPackageStartupMessages({
   library(dplyr); library(readr); library(tidyr)
   library(Seurat); library(Signac); library(GenomicRanges); library(GenomeInfoDb)
@@ -18,6 +19,7 @@ suppressPackageStartupMessages({
 
 # Folder variables (scmp_path) from dataset_preparation/paths.R
 source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])), "..", "..", "dataset_preparation", "paths.R"))
+# Output, resource and splits folders, code checkout, number of targets, TSS window, minimum variable peaks, peak cutoff and DGIdb sources
 OUT_DIR <- file.path(scmp_path("SCMP_RESULTS_ROOT"), "CANCER_TARGETS_2026-10-20")
 RESOURCES <- file.path(scmp_path("SCMP_DATA_ROOT"), "CANCER_TARGET_RESOURCES")
 SPLITS_DIR <- file.path(scmp_path("SCMP_RESULTS_ROOT"), "scRNA_scATAC/data/processed/splits")
@@ -37,6 +39,7 @@ CANCERS <- list(
 
 # One gene-level range per gene (TSS fix shared with the pipeline)
 source(file.path(REPO_DIR, "shared", "R", "gene_annotation_utils.R"))
+# Create the output folders
 dir.create(file.path(OUT_DIR, "tables"), showWarnings = FALSE)
 dir.create(file.path(OUT_DIR, "targets"), showWarnings = FALSE)
 
@@ -81,11 +84,13 @@ sample_eligibility <- function(ds) {
   # Variable peaks per gene window
   n_peaks <- tibble(Gene = windows$gene_name, N_variable_peaks = countOverlaps(windows, peaks, ignore.strand = TRUE))
   rm(obj, train); invisible(gc())
+  # Join detection and peak counts; genes without a window have 0 peaks
   full_join(detection, n_peaks, by = "Gene") %>%
     mutate(Sample = ds, N_variable_peaks = coalesce(N_variable_peaks, 0L),
            Detected = !is.na(Pct_detected), Eligible = Detected & N_variable_peaks >= MIN_PEAKS)
 }
 
+# Annotate, check and select the targets of each cancer
 summary_rows <- list()
 for (cancer in names(CANCERS)) {
   cfg <- CANCERS[[cancer]]
@@ -116,10 +121,12 @@ for (cancer in names(CANCERS)) {
     genes <- genes %>% mutate(Eligible_all_tumours = NA, Target = TRUE)
     message(cancer, ": split objects missing, writing a PROVISIONAL target file with all ", nrow(genes), " HPA genes")
   }
+  # Save the annotated table and the target list
   write_csv(genes, file.path(OUT_DIR, "tables", paste0(cancer, "_HPA_unfavourable_annotated.csv")))
   if (any(genes$Target %in% TRUE)) {
     writeLines(genes$Gene[genes$Target %in% TRUE], file.path(OUT_DIR, "targets", paste0(cancer, "_targets.txt")))
   }
+  # Counts of each cancer
   summary_rows[[cancer]] <- tibble(
     Cancer = cancer, HPA_cancer = cfg$hpa, HPA_unfavourable = nrow(genes),
     Eligible_all_tumours = sum(genes$Eligible_all_tumours %in% TRUE), Targets = sum(genes$Target %in% TRUE),
@@ -128,6 +135,7 @@ for (cancer in names(CANCERS)) {
     Largest_target_p = if (any(genes$Target %in% TRUE)) max(genes$HPA_p[genes$Target %in% TRUE]) else NA,
     Status = ifelse(splits_ready, "final", "provisional (rerun after step 02)"))
 }
+# Save and print the summary
 summary <- bind_rows(summary_rows)
 write_csv(summary, file.path(OUT_DIR, "tables", "cancer_target_summary.csv"))
 print(as.data.frame(summary))

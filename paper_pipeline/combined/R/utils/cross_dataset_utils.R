@@ -9,6 +9,7 @@
 #   - pretrained: reuse a saved source model and rebuild its exact input space
 # ============================================================================
 
+# a if not NULL or empty, else b
 `%||%` <- function(a, b) {
   if (is.null(a) || length(a) == 0) b else a
 }
@@ -19,12 +20,15 @@ parse_cli_args <- function(args) {
   parsed <- list()
   i <- 1L
 
+  # Read each --flag; a flag without a value is TRUE
   while (i <= length(args)) {
     key <- args[[i]]
+    # Stop on an argument that is not a flag
     if (!grepl("^--", key)) {
       stop(sprintf("Unexpected argument: %s", key))
     }
 
+    # Option name with dashes replaced by underscores
     name <- gsub("-", "_", sub("^--", "", key))
     if (i == length(args) || grepl("^--", args[[i + 1L]])) {
       parsed[[name]] <- TRUE
@@ -38,6 +42,7 @@ parse_cli_args <- function(args) {
   parsed
 }
 
+# Trimmed, expanded path, or "" if empty
 normalize_optional_path <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -51,6 +56,7 @@ normalize_optional_path <- function(path_value) {
   path.expand(path_value)
 }
 
+# TRUE/FALSE from text (true/t/1/yes/y or false/f/0/no/n), else the default
 parse_bool <- function(value, default = FALSE) {
   if (is.null(value) || length(value) == 0) {
     return(default)
@@ -70,6 +76,7 @@ parse_bool <- function(value, default = FALSE) {
   default
 }
 
+# Integer from the first value, else the default
 parse_int <- function(value, default = NA_integer_) {
   if (is.null(value) || length(value) == 0) {
     return(default)
@@ -101,6 +108,7 @@ parse_model_mode <- function(value, default = "refit") {
 # dataset. "all" expands to train/validation/test for convenience.
 parse_split_list <- function(value, default = "test") {
   value <- if (is.null(value) || length(value) == 0) default else value[[1L]]
+  # Split comma-separated split names and drop empty ones
   parts <- trimws(unlist(strsplit(as.character(value), ",")))
   parts <- parts[nzchar(parts)]
 
@@ -112,11 +120,13 @@ parse_split_list <- function(value, default = "test") {
     return(c("train", "validation", "test"))
   }
 
+  # Map short names to train, validation and test
   parts <- tolower(parts)
   parts[parts %in% c("val", "valid")] <- "validation"
   parts[parts %in% c("te")] <- "test"
   parts[parts %in% c("tr")] <- "train"
 
+  # Stop on an unknown split name
   allowed <- c("train", "validation", "test")
   invalid <- setdiff(parts, allowed)
   if (length(invalid) > 0) {
@@ -129,6 +139,7 @@ parse_split_list <- function(value, default = "test") {
   unique(parts)
 }
 
+# Source a config into its own environment and store its path
 load_pipeline_config <- function(config_path) {
   config_path <- normalizePath(path.expand(config_path), mustWork = TRUE)
   cfg <- new.env(parent = globalenv())
@@ -137,6 +148,7 @@ load_pipeline_config <- function(config_path) {
   cfg
 }
 
+# Value of a config variable, or the default if it is not defined
 cfg_get <- function(cfg, name, default = NULL) {
   if (exists(name, envir = cfg, inherits = FALSE)) {
     get(name, envir = cfg, inherits = FALSE)
@@ -145,6 +157,7 @@ cfg_get <- function(cfg, name, default = NULL) {
   }
 }
 
+# Number to word for the architecture folder name (One, Two, ...)
 number_to_word <- function(n) {
   words <- c("One", "Two", "Three", "Four", "Five", "Six", "Seven",
              "Eight", "Nine", "Ten")
@@ -155,6 +168,7 @@ number_to_word <- function(n) {
   }
 }
 
+# Replace characters that are not path-safe with "_"
 path_safe_label <- function(value) {
   value <- as.character(value)
   value <- gsub("[^A-Za-z0-9_.-]+", "_", value)
@@ -162,6 +176,7 @@ path_safe_label <- function(value) {
   value
 }
 
+# Path-safe run label, or "" if empty
 normalize_run_label <- function(run_label = NULL) {
   if (is.null(run_label) || length(run_label) == 0) {
     return("")
@@ -175,6 +190,7 @@ normalize_run_label <- function(run_label = NULL) {
   path_safe_label(run_label)
 }
 
+# Feature arm from the option (its last folder name), else the config
 resolve_feature_arm_label <- function(cfg, feature_arm_arg = NULL) {
   feature_arm_arg <- normalize_optional_path(feature_arm_arg)
   if (nzchar(feature_arm_arg) &&
@@ -189,30 +205,36 @@ resolve_feature_arm_label <- function(cfg, feature_arm_arg = NULL) {
 # typically uses OUTPUT_FEATURES_DIR directly, while alternate bin arms live in
 # sibling or nested directories named after the feature arm.
 resolve_feature_dir <- function(cfg, feature_arm = NULL, explicit_dir = NULL) {
+  # Use the explicit folder if given
   explicit_dir <- normalize_optional_path(explicit_dir)
   if (nzchar(explicit_dir)) {
     return(explicit_dir)
   }
 
+  # Feature folder from the config; stop if missing
   base_dir <- cfg_get(cfg, "OUTPUT_FEATURES_DIR", NULL)
   if (is.null(base_dir)) {
     stop("Config is missing OUTPUT_FEATURES_DIR")
   }
   base_dir <- path.expand(as.character(base_dir))
 
+  # Feature arm from the argument, else the config
   feature_arm <- feature_arm %||% cfg_get(cfg, "ATAC_FEATURE_APPROACH_LABEL", "peak_approach")
   feature_arm <- trimws(as.character(feature_arm[[1L]]))
 
+  # Peaks or auto: use the base folder
   if (!nzchar(feature_arm) ||
       tolower(feature_arm) %in% c("auto", "config", "peak_approach")) {
     return(base_dir)
   }
 
+  # Base folder is already the arm folder
   base_leaf <- basename(base_dir)
   if (identical(base_leaf, feature_arm)) {
     return(base_dir)
   }
 
+  # Base folder is another bin arm: use a sibling folder
   if (grepl("^bins_[0-9]+bp_", base_leaf)) {
     return(file.path(dirname(base_dir), feature_arm))
   }
@@ -225,6 +247,7 @@ resolve_feature_dir <- function(cfg, feature_arm = NULL, explicit_dir = NULL) {
 resolve_cross_output_dir <- function(cfg, model_family, pair_label, feature_arm,
                                      explicit_dir = NULL,
                                      run_label = NULL) {
+  # Use the explicit folder if given
   explicit_dir <- normalize_optional_path(explicit_dir)
   if (nzchar(explicit_dir)) {
     return(explicit_dir)
@@ -232,11 +255,13 @@ resolve_cross_output_dir <- function(cfg, model_family, pair_label, feature_arm,
 
   run_label <- normalize_run_label(run_label)
 
+  # Results folder from the config; stop if missing
   base_results_dir <- cfg_get(cfg, "BASE_RESULTS_DIR", NULL)
   if (is.null(base_results_dir)) {
     stop("Config is missing BASE_RESULTS_DIR. Pass --output-dir explicitly.")
   }
 
+  # Method, metacell and feature parameter folder names
   dimred <- as.character(cfg_get(
     cfg, "DIMRED_METHOD_SUFFIX",
     cfg_get(cfg, "DIM_REDUCTION_METHOD", "method")
@@ -251,6 +276,7 @@ resolve_cross_output_dir <- function(cfg, model_family, pair_label, feature_arm,
            cfg_get(cfg, "N_HVG_FEATURES", "NA"))
   ))
 
+  # Linear/tree models: add the model parameter folder
   if (identical(model_family, "LINEAR_AND_TREE_BASED")) {
     model_param <- as.character(cfg_get(
       cfg, "LINEAR_MODEL_PARAM_DIR",
@@ -270,6 +296,7 @@ resolve_cross_output_dir <- function(cfg, model_family, pair_label, feature_arm,
     return(do.call(file.path, as.list(output_parts)))
   }
 
+  # Neural networks: add the architecture folder
   if (identical(model_family, "NEURAL_NETWORKS")) {
     arch_label <- as.character(cfg_get(cfg, "NN_ARCH_LABEL", NULL))
     if (is.null(arch_label) || !nzchar(arch_label)) {
@@ -292,6 +319,7 @@ resolve_cross_output_dir <- function(cfg, model_family, pair_label, feature_arm,
   stop(sprintf("Unknown model family: %s", model_family))
 }
 
+# Add a mode_<mode> subfolder unless mode is refit or already in the path
 append_mode_dir <- function(output_dir, model_mode) {
   output_dir <- path.expand(as.character(output_dir))
   model_mode <- trimws(as.character(model_mode[[1L]]))
@@ -311,11 +339,13 @@ append_mode_dir <- function(output_dir, model_mode) {
 # In pretrained mode we need to find the original within-dataset model output
 # directory so we can load the saved per-gene artifacts from the source run.
 resolve_source_model_dir <- function(cfg, model_family, explicit_dir = NULL) {
+  # Use the explicit folder if given
   explicit_dir <- normalize_optional_path(explicit_dir)
   if (nzchar(explicit_dir)) {
     return(explicit_dir)
   }
 
+  # Model folder of the model family from the config
   if (identical(model_family, "LINEAR_AND_TREE_BASED")) {
     model_dir <- cfg_get(cfg, "OUTPUT_MODELS_LINEAR_DIR", NULL)
   } else if (identical(model_family, "NEURAL_NETWORKS")) {
@@ -324,6 +354,7 @@ resolve_source_model_dir <- function(cfg, model_family, explicit_dir = NULL) {
     stop(sprintf("Unknown model family: %s", model_family))
   }
 
+  # Stop if the config has no model folder
   if (is.null(model_dir) || !nzchar(as.character(model_dir))) {
     stop(sprintf(
       "Config is missing the source model directory for %s.",
@@ -339,6 +370,7 @@ resolve_source_model_dir <- function(cfg, model_family, explicit_dir = NULL) {
 find_gene_artifact <- function(model_base_dir, gene_set_name, gene_name, filename) {
   model_base_dir <- path.expand(as.character(model_base_dir))
 
+  # Expected locations of the file
   candidates <- c(
     file.path(model_base_dir, gene_set_name, gene_name, filename),
     file.path(model_base_dir, gene_name, filename)
@@ -348,6 +380,7 @@ find_gene_artifact <- function(model_base_dir, gene_set_name, gene_name, filenam
     return(normalizePath(candidates[[1L]], mustWork = TRUE))
   }
 
+  # Otherwise search recursively for the file name
   matches <- list.files(
     model_base_dir,
     pattern = paste0("^", gsub("\\.", "\\\\.", basename(filename)), "$"),
@@ -358,12 +391,14 @@ find_gene_artifact <- function(model_base_dir, gene_set_name, gene_name, filenam
     return("")
   }
 
+  # Keep matches inside a folder named after the gene
   gene_token <- paste0(.Platform$file.sep, gene_name, .Platform$file.sep)
   matches <- matches[grepl(gene_token, matches, fixed = TRUE)]
   if (length(matches) == 0) {
     return("")
   }
 
+  # Prefer matches inside the gene-set folder
   set_token <- paste0(.Platform$file.sep, gene_set_name, .Platform$file.sep)
   set_matches <- matches[grepl(set_token, matches, fixed = TRUE)]
   if (length(set_matches) > 0) {
@@ -373,6 +408,7 @@ find_gene_artifact <- function(model_base_dir, gene_set_name, gene_name, filenam
   normalizePath(matches[[1L]], mustWork = TRUE)
 }
 
+# Gene sets (HVG, Random_genes) that have a feature file in a folder
 detect_gene_sets <- function(feature_dir) {
   candidates <- c("HVG", "Random_genes")
   present <- candidates[file.exists(file.path(
@@ -381,6 +417,7 @@ detect_gene_sets <- function(feature_dir) {
   present
 }
 
+# Gene sets present in both datasets, limited by the option or config
 resolve_gene_sets_to_process <- function(train_feature_dir, test_feature_dir,
                                          gene_set_arg = NULL,
                                          config_gene_set = "both") {
@@ -389,6 +426,7 @@ resolve_gene_sets_to_process <- function(train_feature_dir, test_feature_dir,
     detect_gene_sets(test_feature_dir)
   )
 
+  # Gene set from the option, else the config; "both"/"all" means all shared sets
   gene_set <- gene_set_arg %||% config_gene_set %||% "both"
   gene_set <- as.character(gene_set[[1L]])
   if (!nzchar(gene_set) || tolower(gene_set) %in% c("both", "all")) {
@@ -402,6 +440,7 @@ resolve_gene_sets_to_process <- function(train_feature_dir, test_feature_dir,
   intersect(available, gene_set)
 }
 
+# Load a gene set's per-gene feature file; stop if missing
 load_gene_features <- function(feature_dir, gene_set_name) {
   feature_file <- file.path(
     path.expand(feature_dir), gene_set_name, "gene_specific_features.rds"
@@ -416,6 +455,7 @@ load_gene_features <- function(feature_dir, gene_set_name) {
 # external data is transformed exactly the way the source model expects.
 fit_minmax_scaler <- function(X_train) {
   X_train <- as.matrix(X_train)
+  # Training min, max and range; zero ranges set to 1
   mins <- apply(X_train, 2L, min, na.rm = TRUE)
   maxs <- apply(X_train, 2L, max, na.rm = TRUE)
   ranges <- maxs - mins
@@ -427,6 +467,7 @@ fit_minmax_scaler <- function(X_train) {
   list(mins = mins, ranges = ranges, zero_variance_idx = zerov)
 }
 
+# Apply a min-max scaler; zero-variance columns set to 0
 apply_minmax_scaler <- function(X, scaler) {
   X <- as.matrix(X)
   X <- sweep(X, 2L, scaler$mins, "-")
@@ -437,12 +478,14 @@ apply_minmax_scaler <- function(X, scaler) {
   X
 }
 
+# RMSE over finite pairs
 rmse_metric <- function(y, p) {
   ok <- is.finite(y) & is.finite(p)
   if (!any(ok)) return(NA_real_)
   sqrt(mean((y[ok] - p[ok])^2))
 }
 
+# R² over finite pairs (NA if the target is constant)
 r2_metric <- function(y, p) {
   ok <- is.finite(y) & is.finite(p)
   if (!any(ok)) return(NA_real_)
@@ -453,12 +496,14 @@ r2_metric <- function(y, p) {
   1 - sum((y - p)^2) / ss_tot
 }
 
+# Spearman over finite pairs (NA if fewer than 2)
 spearman_metric <- function(y, p) {
   ok <- is.finite(y) & is.finite(p)
   if (sum(ok) < 2) return(NA_real_)
   suppressWarnings(stats::cor(y[ok], p[ok], method = "spearman"))
 }
 
+# One metric row for a model and evaluation set
 make_metric_row <- function(model_name, eval_set, pred) {
   data.frame(
     Model = model_name,
@@ -476,10 +521,12 @@ make_metric_row <- function(model_name, eval_set, pred) {
 # different shapes. This loader reconstructs a consistent feature list + scaler
 # so pretrained transfer can work across historical step-05 outputs.
 load_pretrained_linear_bundle <- function(model_path, train_gene = NULL, gene_name = NULL) {
+  # Read the bundle, its preprocessing and best model
   raw_bundle <- readRDS(model_path)
   preprocessing <- raw_bundle$preprocessing %||% list()
   best_model <- raw_bundle$best_model %||% list()
 
+  # Saved feature names, else the source training columns without the target
   feature_names <- preprocessing$feature_names %||% character(0)
   if (length(feature_names) == 0 && !is.null(train_gene)) {
     feature_names <- colnames(train_gene$train$X)
@@ -489,11 +536,13 @@ load_pretrained_linear_bundle <- function(model_path, train_gene = NULL, gene_na
   }
   feature_names <- as.character(feature_names)
 
+  # Saved mins, ranges, zero-variance features and scaler
   mins <- preprocessing$mins %||% NULL
   ranges <- preprocessing$ranges %||% NULL
   zero_variance_features <- preprocessing$zero_variance_features %||% character(0)
   scaler <- preprocessing$scaler %||% NULL
 
+  # Build a scaler from saved mins and ranges if no scaler was saved
   if ((is.null(scaler) || is.null(scaler$mins) || is.null(scaler$ranges)) &&
       !is.null(mins) && !is.null(ranges)) {
     zero_idx <- match(zero_variance_features, feature_names)
@@ -505,6 +554,7 @@ load_pretrained_linear_bundle <- function(model_path, train_gene = NULL, gene_na
     )
   }
 
+  # Else fit a scaler on the source training data
   if ((is.null(scaler) || is.null(scaler$mins) || is.null(scaler$ranges)) &&
       !is.null(train_gene) &&
       length(feature_names) > 0 &&
@@ -512,6 +562,7 @@ load_pretrained_linear_bundle <- function(model_path, train_gene = NULL, gene_na
     scaler <- fit_minmax_scaler(train_gene$train$X[, feature_names, drop = FALSE])
   }
 
+  # Return the model name, fit, features, scaler, metrics and metadata
   list(
     best_model_name = as.character(best_model$name %||% raw_bundle$metadata$selected_model %||% "PretrainedModel"),
     fit = best_model$fit %||% NULL,
@@ -532,10 +583,12 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
                                     external_splits = "test",
                                     min_common_features = 1L,
                                     keep_features = NULL) {
+  # Source splits and all splits needed
   source_splits <- c("train", "validation", "test")
   external_splits <- parse_split_list(external_splits, default = "test")
   required_splits <- unique(c(source_splits, external_splits))
 
+  # Stop if a source split is missing
   missing_source <- required_splits[!vapply(required_splits, function(split) {
     !is.null(train_gene[[split]]) && !is.null(train_gene[[split]]$X)
   }, logical(1L))]
@@ -547,6 +600,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Stop if an external split is missing
   missing_target <- external_splits[!vapply(external_splits, function(split) {
     !is.null(test_gene[[split]]) && !is.null(test_gene[[split]]$X)
   }, logical(1L))]
@@ -558,10 +612,12 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Feature matrices of all used splits
   matrices <- c(
     lapply(source_splits, function(split) train_gene[[split]]$X),
     lapply(external_splits, function(split) test_gene[[split]]$X)
   )
+  # Features present in every split, without the target gene
   feature_lists <- lapply(matrices, colnames)
   common_features <- Reduce(intersect, feature_lists)
   common_features <- setdiff(common_features, gene_name)
@@ -571,9 +627,11 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
   # coefficient reporting stay consistent with the source representation.
   source_order <- colnames(train_gene$train$X)
   feature_order <- source_order[source_order %in% common_features]
+  # Source and external feature counts (without the target)
   source_feature_count <- length(setdiff(colnames(train_gene$train$X), gene_name))
   external_feature_count <- length(setdiff(colnames(test_gene[[external_splits[[1L]]]]$X), gene_name))
 
+  # Print the alignment counts
   cat(sprintf(
     "  Feature alignment: %d source / %d external -> %d common (dropped %d / %d)\n",
     source_feature_count,
@@ -583,6 +641,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
     max(external_feature_count - length(feature_order), 0L)
   ))
 
+  # Stop if too few features are shared
   if (length(feature_order) < min_common_features) {
     return(list(
       status = "failed",
@@ -591,6 +650,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Split labels for the source and external datasets
   source_label <- c(
     train = "SourceTrain",
     validation = "SourceVal",
@@ -602,6 +662,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
     test = "ExternalTest"
   )
 
+  # One evaluation set: shared features, target, cell IDs and labels
   make_eval <- function(gene_obj, split, dataset, label) {
     split_obj <- gene_obj[[split]]
     list(
@@ -614,6 +675,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
     )
   }
 
+  # Source splits, then external splits
   eval_sets <- list()
   for (split in source_splits) {
     eval_sets[[source_label[[split]]]] <- make_eval(
@@ -628,6 +690,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
 
   # FeatureType is used only for bookkeeping/reporting. Anything not shared as
   # an HVG is counted as ATAC here, which is why exact-name ATAC overlap matters.
+  # RNA predictor genes in both datasets; the rest is counted as ATAC
   hvg_train <- train_gene$hvg_feature_names %||% character(0)
   hvg_test <- test_gene$hvg_feature_names %||% character(0)
   common_hvgs <- intersect(feature_order, intersect(hvg_train, hvg_test))
@@ -635,6 +698,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
   external_reference_split <- external_splits[[1L]]
   external_reference_X <- test_gene[[external_reference_split]]$X
 
+  # Table of shared features and their column positions
   feature_alignment <- data.frame(
     Feature = feature_order,
     FeatureType = feature_type,
@@ -651,6 +715,7 @@ prepare_cross_gene_data <- function(train_gene, test_gene, gene_name,
     rownames(eval_sets[[name]]$X) <- eval_sets[[name]]$cells
   }
 
+  # Return the evaluation sets, features, scaler and counts
   list(
     status = "success",
     gene_name = gene_name,
@@ -677,10 +742,12 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
                                          external_splits = "test",
                                          scaler = NULL,
                                          min_common_features = 1L) {
+  # Source splits and all splits needed
   source_splits <- c("train", "validation", "test")
   external_splits <- parse_split_list(external_splits, default = "test")
   required_splits <- unique(c(source_splits, external_splits))
 
+  # Saved feature names without the target gene; stop if none
   feature_names <- unique(setdiff(as.character(feature_names), gene_name))
   feature_names <- feature_names[nzchar(feature_names)]
   if (length(feature_names) == 0) {
@@ -690,6 +757,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Stop if a source split is missing
   missing_source <- required_splits[!vapply(required_splits, function(split) {
     !is.null(train_gene[[split]]) && !is.null(train_gene[[split]]$X)
   }, logical(1L))]
@@ -701,6 +769,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Stop if an external split is missing
   missing_target <- external_splits[!vapply(external_splits, function(split) {
     !is.null(test_gene[[split]]) && !is.null(test_gene[[split]]$X)
   }, logical(1L))]
@@ -721,6 +790,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     colnames(test_gene[[split]]$X)
   }))
 
+  # Stop if any saved feature is missing from the source data
   missing_source_features <- setdiff(feature_names, source_available)
   if (length(missing_source_features) > 0) {
     overlap_source_features <- intersect(feature_names, source_available)
@@ -740,6 +810,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Stop if any saved feature is missing from the external data
   missing_external_features <- setdiff(feature_names, external_available)
   if (length(missing_external_features) > 0) {
     overlap_external_features <- intersect(feature_names, external_available)
@@ -759,6 +830,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Stop if too few features
   if (length(feature_names) < min_common_features) {
     return(list(
       status = "failed",
@@ -767,6 +839,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     ))
   }
 
+  # Split labels for the source and external datasets
   source_label <- c(
     train = "SourceTrain",
     validation = "SourceVal",
@@ -778,6 +851,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     test = "ExternalTest"
   )
 
+  # One evaluation set: saved features, target, cell IDs and labels
   make_eval <- function(gene_obj, split, dataset, label) {
     split_obj <- gene_obj[[split]]
     list(
@@ -790,6 +864,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     )
   }
 
+  # Source splits, then external splits
   eval_sets <- list()
   for (split in source_splits) {
     eval_sets[[source_label[[split]]]] <- make_eval(
@@ -802,6 +877,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
     )
   }
 
+  # RNA predictor genes in both datasets; the rest is counted as ATAC
   hvg_train <- train_gene$hvg_feature_names %||% character(0)
   hvg_test <- test_gene$hvg_feature_names %||% character(0)
   common_hvgs <- intersect(feature_names, intersect(hvg_train, hvg_test))
@@ -809,6 +885,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
   external_reference_split <- external_splits[[1L]]
   external_reference_X <- test_gene[[external_reference_split]]$X
 
+  # Table of features and their column positions
   feature_alignment <- data.frame(
     Feature = feature_names,
     FeatureType = feature_type,
@@ -822,15 +899,18 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
   if (is.null(scaler) || is.null(scaler$mins) || is.null(scaler$ranges)) {
     scaler <- fit_minmax_scaler(eval_sets$SourceTrain$X)
   }
+  # Empty zero-variance index if none saved
   if (is.null(scaler$zero_variance_idx)) {
     scaler$zero_variance_idx <- integer(0)
   }
 
+  # Scale every evaluation set and restore cell IDs
   for (name in names(eval_sets)) {
     eval_sets[[name]]$X <- apply_minmax_scaler(eval_sets[[name]]$X, scaler)
     rownames(eval_sets[[name]]$X) <- eval_sets[[name]]$cells
   }
 
+  # Return the evaluation sets, features, scaler and counts
   list(
     status = "success",
     gene_name = gene_name,
@@ -846,6 +926,7 @@ prepare_pretrained_gene_data <- function(train_gene, test_gene, gene_name,
   )
 }
 
+# Per-cell table of actual values and predictions for one evaluation set
 prediction_frame <- function(eval_set, predictions) {
   data.frame(
     Cell_ID = eval_set$cells,
@@ -862,8 +943,10 @@ prediction_frame <- function(eval_set, predictions) {
 # downstream analysis can work at the gene-set/run level instead of one gene at
 # a time.
 write_cross_aggregate <- function(results, output_dir, gene_set_name) {
+  # Make the output folder
   dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 
+  # Status of each gene
   status_report <- do.call(rbind, lapply(results, function(x) {
     data.frame(
       Gene = x$gene %||% NA_character_,
@@ -873,16 +956,19 @@ write_cross_aggregate <- function(results, output_dir, gene_set_name) {
       stringsAsFactors = FALSE
     )
   }))
+  # Save the status table
   utils::write.csv(
     status_report,
     file.path(output_dir, "processing_status.csv"),
     row.names = FALSE
   )
 
+  # Metrics of the genes that succeeded
   metrics <- do.call(rbind, lapply(results, function(x) {
     if (identical(x$status, "success")) x$metrics else NULL
   }))
 
+  # Save metrics and summary when any gene succeeded
   if (!is.null(metrics) && nrow(metrics) > 0) {
     utils::write.csv(
       metrics,
@@ -890,6 +976,7 @@ write_cross_aggregate <- function(results, output_dir, gene_set_name) {
       row.names = FALSE
     )
 
+    # Median and mean metrics per model, split and dataset
     summary <- metrics |>
       dplyr::group_by(Model, Split, EvalDataset, EvalSourceSplit) |>
       dplyr::summarise(
@@ -904,14 +991,17 @@ write_cross_aggregate <- function(results, output_dir, gene_set_name) {
         .groups = "drop"
       )
 
+    # Save the summary
     utils::write.csv(
       summary,
       file.path(output_dir, "summary_statistics.csv"),
       row.names = FALSE
     )
 
+    # Return status, metrics and summary
     return(list(status = status_report, metrics = metrics, summary = summary))
   }
 
+  # Return status only if no gene succeeded
   list(status = status_report, metrics = NULL, summary = NULL)
 }

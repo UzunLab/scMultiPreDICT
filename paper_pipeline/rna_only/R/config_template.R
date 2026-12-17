@@ -51,6 +51,7 @@ OUTPUT_FEATURES_DIR <- file.path(BASE_OUTPUT_DIR, "features_extracted", SAMPLE_N
 # ============================================================================
 SPECIES <- "mouse"  # or "human"
 
+# Genome build and annotation package for the species
 if (SPECIES == "mouse") {
   GENOME <- "mm10"
   ENSDB_PACKAGE <- "EnsDb.Mmusculus.v79"
@@ -65,6 +66,7 @@ if (SPECIES == "human") {
 # ============================================================================
 DIM_REDUCTION_METHOD <- "PCA"
 
+# Folder name of the reduction method
 DIMRED_METHOD_SUFFIX <- switch(
   DIM_REDUCTION_METHOD,
   "PCA" = "pca",
@@ -78,6 +80,7 @@ OUTPUT_FEATURES_DIR <- file.path(BASE_OUTPUT_DIR, "features_extracted", SAMPLE_N
 # ============================================================================
 # SECTION 6: METACELL/KNN SMOOTHING PARAMETERS
 # ============================================================================
+# PCA components, variable genes for the PCA, neighbors per cell and seed of the smoothing step
 PCA_DIMS <- 30
 N_VARIABLE_FEATURES <- 3000
 K_NEIGHBORS <- 20
@@ -94,6 +97,7 @@ RANDOM_GENE_FILE <- ""
 CANCER_TARGET_GENE_FILE <- ""
 CANCER_TARGET_SET_NAME <- "Cancer_targets"
 
+# Size of the HVG and random target lists; used in the auto-generated file names
 N_HVG_GENES <- 100
 N_RANDOM_TARGET_GENES <- 100
 
@@ -103,6 +107,7 @@ AUTO_RANDOM_GENE_FILE <- file.path(INPUT_TARGET_GENES_DIR, sprintf("target_genes
 # Which gene sets to analyze
 MODEL_GENE_SET <- "both"  # Options: "HVG", "Random_genes", "both"
 
+# Trimmed, expanded path, or "" if empty
 normalize_optional_path <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -116,10 +121,12 @@ normalize_optional_path <- function(path_value) {
   path.expand(path_value)
 }
 
+# TRUE if the gene set is HVG, Random_genes or both
 target_gene_set_requested <- function(set_name, model_gene_set = MODEL_GENE_SET) {
   model_gene_set %in% c("both", set_name)
 }
 
+# Target gene file: the user's file if given, else the auto-generated file
 resolve_target_gene_file <- function(user_path, auto_path, use_gene_set = TRUE) {
   user_path <- normalize_optional_path(user_path)
   auto_path <- normalize_optional_path(auto_path)
@@ -135,14 +142,17 @@ resolve_target_gene_file <- function(user_path, auto_path, use_gene_set = TRUE) 
   ""
 }
 
+# Which target sets are used
 USE_HVG_TARGETS <- target_gene_set_requested("HVG")
 USE_RANDOM_TARGETS <- target_gene_set_requested("Random_genes")
 
+# User-given and auto-generated target gene files
 HVG_GENE_FILE_USER <- normalize_optional_path(HVG_GENE_FILE)
 RANDOM_GENE_FILE_USER <- normalize_optional_path(RANDOM_GENE_FILE)
 AUTO_HVG_GENE_FILE <- normalize_optional_path(AUTO_HVG_GENE_FILE)
 AUTO_RANDOM_GENE_FILE <- normalize_optional_path(AUTO_RANDOM_GENE_FILE)
 
+# Target gene files used by the pipeline
 RESOLVED_HVG_GENE_FILE <- resolve_target_gene_file(
   HVG_GENE_FILE_USER,
   AUTO_HVG_GENE_FILE,
@@ -235,6 +245,7 @@ CONDA_ENV_NAME <- "your_conda_env"
 # ============================================================================
 # SECTION 10: COMPUTATIONAL RESOURCES  & SLURM SETTINGS
 # ============================================================================
+# Cores, and the maximum cores for model training
 N_CORES <- 4
 MAX_CORES_TRAINING <- 32
 
@@ -244,9 +255,11 @@ RF_NUM_THREADS <- 1              # Threads per Random Forest model (1 = single-t
 
 USE_DISK_BACKED <- FALSE
 
+# Conda environments for R and Python
 CONDA_ENV_R <- "r-bioc-43"
 CONDA_ENV_PYTHON <- "python_env"
 
+# Slurm partition and resources per step
 SLURM_PARTITION <- "compute"
 
 SLURM_RESOURCES <- list(
@@ -256,6 +269,7 @@ SLURM_RESOURCES <- list(
   step_060 = list(cpus = 16, mem_gb = 200, time_hours = 24, job_name = "model_nn")
 )
 
+# Folder for Slurm logs
 SLURM_LOG_DIR <- "~/scRNA_only/jobs/logs"
 
 # ============================================================================
@@ -263,6 +277,7 @@ SLURM_LOG_DIR <- "~/scRNA_only/jobs/logs"
 # ============================================================================
 BASE_RESULTS_DIR <- "~/scMultiPreDICT_output/rna_only/results/"
 
+# Folder name of the neural network depth
 NN_ARCH_LABEL <- switch(
   as.character(NN_N_HIDDEN_LAYERS),
   "1" = "One_hidden_layer",
@@ -271,6 +286,7 @@ NN_ARCH_LABEL <- switch(
   paste0(NN_N_HIDDEN_LAYERS, "_hidden_layer")
 )
 
+# Model and figure output folders; redefined below with the parameter folders
 OUTPUT_MODELS_LINEAR_DIR <- file.path(BASE_RESULTS_DIR, "models/LINEAR_AND_TREE_BASED", SAMPLE_NAME, DIMRED_METHOD_SUFFIX)
 OUTPUT_MODELS_NN_DIR <- file.path(BASE_RESULTS_DIR, "models/NEURAL_NETWORKS", SAMPLE_NAME, DIMRED_METHOD_SUFFIX, NN_ARCH_LABEL)
 OUTPUT_FIGURES_DIR <- file.path(BASE_RESULTS_DIR, "figures", SAMPLE_NAME, DIMRED_METHOD_SUFFIX)
@@ -279,6 +295,7 @@ OUTPUT_FIGURES_DIR <- file.path(BASE_RESULTS_DIR, "figures", SAMPLE_NAME, DIMRED
 # HELPER FUNCTIONS
 # ============================================================================
 
+# Make each output folder that does not exist
 create_output_directories <- function() {
   dirs <- c(
     OUTPUT_METACELLS_DIR,
@@ -321,6 +338,7 @@ print_output_directories <- function() {
   cat("=", rep("=", 70), "\n\n", sep = "")
 }
 
+# Load the EnsDb package for the species
 load_annotation_packages <- function() {
   if (SPECIES == "mouse") {
     suppressPackageStartupMessages(library(EnsDb.Mmusculus.v79))
@@ -329,6 +347,7 @@ load_annotation_packages <- function() {
   }
 }
 
+# Print the main settings
 print_config <- function() {
   cat("\n=======================================================================\n")
   cat("RNA-ONLY PIPELINE CONFIGURATION\n")
@@ -341,7 +360,9 @@ print_config <- function() {
 }
 
 validate_config <- function() {
+  # Collected error messages
   errors <- c()
+  # Check the split object and the user-given target gene files exist
   if (!file.exists(path.expand(INPUT_SEURAT_SPLITS))) {
     errors <- c(errors, paste("INPUT_SEURAT_SPLITS not found:", INPUT_SEURAT_SPLITS))
   }
@@ -351,6 +372,7 @@ validate_config <- function() {
   if (nzchar(RANDOM_GENE_FILE_USER) && !file.exists(RANDOM_GENE_FILE_USER)) {
     errors <- c(errors, paste("RANDOM_GENE_FILE not found:", RANDOM_GENE_FILE_USER))
   }
+  # Print errors and stop if any
   if (length(errors) > 0) {
     cat("Configuration errors:\n")
     for (err in errors) cat("  ERROR:", err, "\n")
@@ -372,7 +394,9 @@ validate_config <- function() {
 #   models/.../{SAMPLE}/{METHOD}/k{K}/hvg{H}/
 # ============================================================================
 
+# Metacell folder name
 METACELL_PARAM_DIR <- paste0("k", K_NEIGHBORS)
+# RNA predictor folder name for the chosen predictor mode
 RNA_PREDICTOR_MODE <- tolower(trimws(RNA_PREDICTOR_MODE))
 RNA_PREDICTOR_PARAM_DIR <- switch(
   RNA_PREDICTOR_MODE,
@@ -382,8 +406,10 @@ RNA_PREDICTOR_PARAM_DIR <- switch(
   stop("Unsupported RNA_PREDICTOR_MODE: ", RNA_PREDICTOR_MODE)
 )
 
+# Analysis mode: standard or cancer
 ANALYSIS_MODE <- tolower(trimws(ANALYSIS_MODE))
 if (!ANALYSIS_MODE %in% c("standard", "cancer")) stop("ANALYSIS_MODE must be 'standard' or 'cancer'.")
+# Cancer mode: one user-given target list replaces the HVG and random sets
 if (ANALYSIS_MODE == "cancer") {
   CANCER_TARGET_GENE_FILE <- normalize_optional_path(CANCER_TARGET_GENE_FILE)
   CANCER_TARGET_SET_NAME <- gsub("[^A-Za-z0-9_.-]", "_", trimws(CANCER_TARGET_SET_NAME))
@@ -393,12 +419,15 @@ if (ANALYSIS_MODE == "cancer") {
   ACTIVE_TARGET_GENE_FILES <- setNames(list(CANCER_TARGET_GENE_FILE), CANCER_TARGET_SET_NAME)
   MODEL_GENE_SET <- CANCER_TARGET_SET_NAME
 } else {
+  # Standard mode: the HVG and/or random target files
   ACTIVE_TARGET_GENE_FILES <- list()
   if (USE_HVG_TARGETS) ACTIVE_TARGET_GENE_FILES$HVG <- RESOLVED_HVG_GENE_FILE
   if (USE_RANDOM_TARGETS) ACTIVE_TARGET_GENE_FILES$Random_genes <- RESOLVED_RANDOM_GENE_FILE
 }
+# Feature folder name
 FEATURE_PARAM_DIR <- RNA_PREDICTOR_PARAM_DIR
 
+# Output folders that include the parameter folders
 OUTPUT_METACELLS_DIR     <- file.path(BASE_OUTPUT_DIR,  "metacells",
                               SAMPLE_NAME, DIMRED_METHOD_SUFFIX, METACELL_PARAM_DIR)
 
@@ -417,6 +446,7 @@ OUTPUT_FIGURES_DIR       <- file.path(BASE_RESULTS_DIR, "figures",
 # ============================================================================
 # AUTO-LOAD MESSAGE
 # ============================================================================
+# Print the loaded settings
 cat("\n[CONFIG] Loaded RNA-only configuration for sample:", SAMPLE_NAME, "\n")
 cat("[CONFIG] Species:", SPECIES, "| Genome:", GENOME, "\n")
 cat("[CONFIG] k =", K_NEIGHBORS, "| RNA predictors =", RNA_PREDICTOR_MODE, "\n")

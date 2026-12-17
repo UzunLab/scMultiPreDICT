@@ -1,5 +1,4 @@
-# Step 030: Automated Metacell Creation via KNN Smoothing (ATAC-ONLY)
-# Automated Metacell Creation via KNN Smoothing (ATAC-ONLY, LSI-based)
+# Step 03: Metacell Creation via KNN Smoothing (ATAC-ONLY, LSI-based)
 # Purpose: Denoise single-cell ATAC data by smoothing in LSI space using
 #          cell-wise k-NN weights computed within each split (train/val/test).
 #
@@ -34,6 +33,7 @@ suppressPackageStartupMessages({
 })
 
 # ---------------- Load Config ----------------
+# Return the folder of this script from the --file= argument, or the current folder
 get_script_dir <- function() {
   args <- commandArgs(trailingOnly = FALSE)
   file_arg <- grep("^--file=", args, value = TRUE)
@@ -74,6 +74,7 @@ source(file.path(shared_r_dir, "atac_lsi_utils.R"))
 # `INPUT_SEURAT_SPLITS` (multiome-derived Seurat with splits) and output
 # directories. The script accepts both `ATAC_*` aliases and legacy
 # `OUTPUT_*` names; these aliases are resolved below.
+# Input folder: the parent of the split folder, else the current folder
 if (!exists("ATAC_INPUT_SPLIT_DIR")) {
   if (exists("OUTPUT_SPLITS_DIR")) {
     ATAC_INPUT_SPLIT_DIR <- dirname(path.expand(OUTPUT_SPLITS_DIR))
@@ -81,6 +82,7 @@ if (!exists("ATAC_INPUT_SPLIT_DIR")) {
     ATAC_INPUT_SPLIT_DIR <- path.expand(".")
   }
 }
+# Output folder for the smoothed splits
 if (!exists("ATAC_METACELL_OUTPUT_DIR")) {
   if (exists("OUTPUT_METACELLS_DIR")) {
     ATAC_METACELL_OUTPUT_DIR <- path.expand(OUTPUT_METACELLS_DIR)
@@ -90,6 +92,7 @@ if (!exists("ATAC_METACELL_OUTPUT_DIR")) {
     ATAC_METACELL_OUTPUT_DIR <- file.path(path.expand("."), "metacells")
   }
 }
+# Use the shared config names when the ATAC_* names are not set
 if (!exists("ATAC_K_NEIGHBORS") && exists("K_NEIGHBORS")) ATAC_K_NEIGHBORS <- K_NEIGHBORS
 if (!exists("ATAC_LSI_DIMS") && exists("LSI_DIMS")) ATAC_LSI_DIMS <- LSI_DIMS
 if (!exists("ATAC_RANDOM_SEED") && exists("SEED_METACELL")) ATAC_RANDOM_SEED <- SEED_METACELL
@@ -100,10 +103,12 @@ if (!exists("output_dir")) output_dir <- ATAC_METACELL_OUTPUT_DIR
 output_dir <- path.expand(output_dir)
 ATAC_METACELL_OUTPUT_DIR <- path.expand(ATAC_METACELL_OUTPUT_DIR)
 
+# Print the folders and create the output folder
 cat("Input directory:", ATAC_INPUT_SPLIT_DIR, "\n")
 cat("Output directory:", output_dir, "\n")
 if (!dir.exists(output_dir)) { dir.create(output_dir, recursive = TRUE); cat("Created output directory\n") }
 
+# Short names for the step parameters
 k_neighbors <- ATAC_K_NEIGHBORS
 lsi_dims    <- ATAC_LSI_DIMS
 seed        <- ATAC_RANDOM_SEED
@@ -116,6 +121,7 @@ set.seed(seed)
 ## Seurat splits RDS path set in `config.R` as `INPUT_SEURAT_SPLITS`.
 
 
+# Stop if the split object path is not set or the file is missing
 if (!exists("INPUT_SEURAT_SPLITS") || !nzchar(INPUT_SEURAT_SPLITS)) {
   stop("CONFIGURATION ERROR: `INPUT_SEURAT_SPLITS` must be set in config.R to the Seurat splits RDS produced by the multiome pipeline.")
 }
@@ -125,6 +131,7 @@ if (!file.exists(input_file)) {
 }
 cat("Loading Seurat splits from:", input_file, "\n")
 
+# Read the Seurat object
 seurat_obj <- readRDS(input_file)
 cat(sprintf("Loaded object: %d cells, %d peaks\n", ncol(seurat_obj), nrow(seurat_obj[["ATAC"]])))
 
@@ -151,6 +158,7 @@ cat("Input validation passed.\n")
 # ---------------- Helper Functions ----------------
 # Zscore calculation
 z <- function(M) {
+  # Center and scale each column, keeping the row names
   out <- scale(M, center = TRUE, scale = TRUE)
   if (is.matrix(out)) rownames(out) <- rownames(M)
   out
@@ -358,6 +366,7 @@ if (!inherits(counts_train, "dgCMatrix")) counts_train <- as(counts_train, "dgCM
 lsi_projection <- get_lsi_projection_params(counts_train, seurat_train[["lsi"]])
 check_lsi_projection(counts_train, lsi_projection, Embeddings(seurat_train, "lsi"))
 
+# Training quantities reused for the validation and test splits
 train_transforms <- list(
   lsi_projection = lsi_projection,   # TF-IDF/SVD/scaling parameters (includes comp1)
   z_mu           = z_params$mu,      # z-score params
@@ -425,9 +434,11 @@ project_split_lsi <- function(seurat_split, lsi_projection, assay = "ATAC") {
 }
 
 
+# Process the validation and test splits
 for (split_name in c("validation", "test")) {
   cat(sprintf("\n--- Processing %s ---\n", toupper(split_name)))
 
+  # Subset to the cells of this split
   split_cells  <- colnames(seurat_obj)[seurat_obj$data_split == split_name]
   seurat_split <- seurat_obj[, split_cells]
 
@@ -480,6 +491,7 @@ for (split_name in c("validation", "test")) {
 }
 
 
+# Print the completion banner and parameters
 cat("\n==========================\n")
 cat("Step 030 Complete (ATAC-ONLY)\n")
 cat("==========================\n")
@@ -495,6 +507,7 @@ cat(sprintf("Parameters:\n"))
 cat(sprintf("  - k = %d neighbors\n", k_neighbors))
 cat(sprintf("  - LSI dims = %d\n", lsi_dims))
 cat(sprintf("  - Random seed = %d\n", seed))
+# Print how leakage is avoided
 cat("\nKey features:\n")
 cat("  ✓ Training: Built LSI transformation from scratch using Signac\n")
 cat("  ✓ Val/Test: Projected into training coordinate system\n")
@@ -505,10 +518,12 @@ cat("  ✓ RNA expression included as target variable (y) for supervised learnin
 cat("  ✓ LSI: Skipped 1st component (sequencing depth)\n")
 cat("  ✓ Training TF-IDF, SVD, and scaling parameters stored and reused for projection\n")
 cat("  ✓ Input validation: Checked assays, splits, and cell counts\n")
+# Print the saved files
 cat("\nFiles saved:\n")
 cat("  - train_transforms.rds (LSI projection parameters)\n")
 cat("  - smoothed_train.rds (smoothed ATAC + RNA expression)\n")
 cat("  - smoothed_validation.rds (smoothed ATAC + RNA expression)\n")
 cat("  - smoothed_test.rds (smoothed ATAC + RNA expression)\n")
+# Point to the next use of the outputs
 cat("\nNext: Use smoothed ATAC as features (X) and RNA as targets (y) for modeling\n")
 

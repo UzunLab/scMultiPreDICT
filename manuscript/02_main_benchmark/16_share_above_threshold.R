@@ -1,7 +1,8 @@
-# Share of gene-cell-type evaluations reaching a test Spearman threshold, RNA only and ATAC only (random forest, called
-# peaks, 1,000-target runs, default parameters, the 24 internal cell types; constant predictions count as 0)
+# Supplementary Figure S13: share of gene-cell-type evaluations reaching a test Spearman threshold, RNA only and ATAC
+# only (random forest, called peaks, default parameters, the 24 cell types; constant predictions count as 0)
 #   a  share with test Spearman >= 0.30 per cell type, RNA only and ATAC only side by side, cell types grouped by tissue
 #   b  the same for >= 0.50
+# Inputs: per-gene test metrics (load_test_metrics)
 # Outputs ($FIG_OUT, default figures/supplementary/Figure_3/): figS_share_above_threshold.png/.pdf
 #         ($TAB_OUT, default tables/supplementary/): share_above_threshold_celltypes.csv
 # The script stops if an output exists.
@@ -10,7 +11,9 @@
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "figure_utils.R"))
 suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(patchwork) })
 
+# Spearman thresholds (panels a and b)
 THRESHOLDS <- c(0.30, 0.50)
+# Output folders (FIG_OUT and TAB_OUT override the defaults) and file names; stop if an output exists
 FIG_OUT <- Sys.getenv("FIG_OUT", unset = supp_dir(3))
 TAB_OUT <- Sys.getenv("TAB_OUT", unset = file.path(FIG_ROOT, "tables", "supplementary"))
 NAME <- "figS_share_above_threshold"
@@ -31,6 +34,7 @@ m <- merge(m, pops, by = "Context")
 share <- rbindlist(lapply(THRESHOLDS, function(t) m[, .(Evaluations = .N, Above = sum(Spearman >= t)), by = .(Tissue, Label, Context, Set)][
   , `:=`(Threshold = t, Percent = 100 * Above / Evaluations)]))
 overall <- share[, .(Evaluations = sum(Evaluations), Above = sum(Above)), by = .(Set, Threshold)][, Percent := 100 * Above / Evaluations]
+# Per-cell-type table saved; overall shares in the log
 fwrite(share[order(Threshold, Set, Tissue, -Percent)], TABLE)
 print(overall)
 
@@ -46,6 +50,7 @@ panel <- function(t) {
   o <- overall[Threshold == t]
   ttl <- sprintf("Test Spearman ≥ %.2f (all cell types: RNA only %.1f%%, ATAC only %.1f%%)", t,
                  o[Set == "RNA only", Percent], o[Set == "ATAC only", Percent])
+  # Side-by-side bars per cell type, one facet per tissue
   ggplot(d, aes(Key, Percent, fill = Set)) +
     geom_col(position = position_dodge(width = 0.8), width = 0.75) +
     scale_fill_manual(values = FEATURE_ARM_COLOURS[sets], name = NULL) +
@@ -55,6 +60,7 @@ panel <- function(t) {
     theme_template(8) + theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "top",
                               plot.title = element_text(size = 8))
 }
+# Panels a (0.30) over b (0.50), shared legend; page of 180 x 150 mm
 p <- panel(THRESHOLDS[1]) / panel(THRESHOLDS[2]) + plot_layout(guides = "collect") + plot_annotation(tag_levels = "a") &
   theme(legend.position = "top", plot.tag = element_text(face = "bold", size = 10))
 save_panel_to(p, FIG_OUT, NAME, 180, 150)

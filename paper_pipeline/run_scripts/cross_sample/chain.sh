@@ -6,9 +6,11 @@
 # Usage: SCMP_REPO=<paper_pipeline folder> PATTERN='E7\.5_rep1' [FROM=pairs] bash chain.sh   (in the background)
 #        FROM=pairs resumes at the forward transfer when the splits are already done
 
+# Stop on errors, unset variables and failed pipes; SCMP_REPO and PATTERN must be set
 set -euo pipefail
 : "${SCMP_REPO:?Set SCMP_REPO to the paper_pipeline folder}"
 : "${PATTERN:?Set PATTERN to a regex matching the test samples job names}"
+# Scripts folder, job-name pattern and start time
 P=${SCMP_REPO}/run_scripts/cross_sample
 JOBS="$PATTERN|build_crosssample"
 START=$(date +%Y-%m-%dT%H:%M:%S)
@@ -24,6 +26,7 @@ wait_jobs() {
   echo "$(date): $1 done"
 }
 
+# Splits of the test tissues, then of the test cell types, unless resuming at the pairs
 if [ "${FROM:-}" != "pairs" ]; then
   wait_jobs "input objects"
   bash "$P/setup.sh" tissue
@@ -31,6 +34,7 @@ if [ "${FROM:-}" != "pairs" ]; then
   bash "$P/setup.sh" celltypes
   wait_jobs "cell-type splits"
 fi
+# Forward transfer on consensus peaks, then reverse transfer and RNA-only baselines
 bash "$P/setup.sh" pairs
 wait_jobs "consensus features and forward transfer"
 bash "$P/setup.sh" reverse

@@ -12,7 +12,9 @@
 #SBATCH --time=12:00:00
 #SBATCH --output=build_%A_%a.log
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Submit folder and manifest
 SCRIPT_DIR="$SLURM_SUBMIT_DIR"
 MANIFEST="${MANIFEST:?Set MANIFEST to the manifest .tsv written by a manifest script}"
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
@@ -20,5 +22,6 @@ export LC_ALL=C.UTF-8 LANG=C.UTF-8
 # Dataset name of this array task (manifest row after the header)
 DATASET=$(awk -F'\t' -v n="$((SLURM_ARRAY_TASK_ID + 1))" 'NR == n {print $1}' "$MANIFEST")
 echo "Task ${SLURM_ARRAY_TASK_ID}: ${DATASET} on $(hostname) at $(date)"
+# Build the input object of this dataset, passing this script's arguments through
 Rscript "$SCRIPT_DIR/build_input_object.R" "$MANIFEST" "$DATASET" "$@"
 echo "Finished ${DATASET} at $(date)"

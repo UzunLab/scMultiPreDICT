@@ -31,6 +31,7 @@ specific_steps <- NULL
 # Parse arguments
 i <- 1
 while (i <= length(args)) {
+  # Read each option and its value; --help prints the usage and exits
   if (args[i] == "--config") {
     config_path <- args[i + 1]
     i <- i + 2
@@ -69,6 +70,7 @@ Example:
 ")
     quit(status = 0)
   } else {
+    # Skip unknown arguments
     i <- i + 1
   }
 }
@@ -91,6 +93,7 @@ if (!file.exists(config_path)) {
 }
 
 source(config_path)
+# Print the main settings
 print_config()
 
 # Determine which steps to run
@@ -121,13 +124,16 @@ step_times <- list()
 # Run each step
 for (step_num in steps_to_run) {
   
+  # Skip step numbers outside the list
   if (step_num < 1 || step_num > length(step_info)) {
     warning(sprintf("Invalid step number: %d. Skipping.", step_num))
     next
   }
   
+  # Name and script of the step
   step <- step_info[[step_num]]
   
+  # Print the step banner
   cat("\n")
   cat("┌──────────────────────────────────────────────────────────────┐\n")
   cat(sprintf("│  STEP %d: %-52s│\n", step_num, step$name))
@@ -137,6 +143,7 @@ for (step_num in steps_to_run) {
   
   # Source the script
   if (file.exists(step$script)) {
+    # Run the script in a fresh environment and time it; stop the pipeline on error
     tryCatch({
       source(step$script, local = new.env())
       step_times[[step_num]] <- difftime(Sys.time(), step_start, units = "mins")
@@ -156,12 +163,14 @@ for (step_num in steps_to_run) {
 end_time <- Sys.time()
 total_time <- difftime(end_time, start_time, units = "mins")
 
+# Print the completion banner
 cat("\n")
 cat("╔══════════════════════════════════════════════════════════════╗\n")
 cat("║                    PIPELINE COMPLETE                         ║\n")
 cat("╚══════════════════════════════════════════════════════════════╝\n")
 cat("\n")
 
+# Print the time of each step and the total
 cat("--- Timing Summary ---\n")
 for (step_num in names(step_times)) {
   step <- step_info[[as.integer(step_num)]]
@@ -171,6 +180,7 @@ for (step_num in names(step_times)) {
 cat(sprintf("\nTotal time: %.1f minutes (%.1f hours)\n", 
             as.numeric(total_time), as.numeric(total_time) / 60))
 
+# Print the output folders
 cat("\n--- Output Locations ---\n")
 cat(sprintf("  Metacells:   %s\n", OUTPUT_METACELLS_DIR))
 cat(sprintf("  Features:    %s\n", OUTPUT_FEATURES_DIR))

@@ -35,8 +35,10 @@
 #
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Folder of this script and the default settings file (SCMULTIPREDICT_SETTINGS overrides it)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_DIR="$SCRIPT_DIR"
 DEFAULT_SETTINGS_FILE="${PIPELINE_DIR}/submit_settings.sh"
@@ -63,6 +65,7 @@ get_step_mem()   { eval echo "\${STEP_${1}_MEM}"; }
 get_step_time()  { eval echo "\${STEP_${1}_TIME}"; }
 
 # ─── Parse arguments ─────────────────────────────────────────────────────────
+# Defaults of the options; the new-model options can also come from environment variables
 DRY_RUN=false
 SPECIFIC_DATASETS=""
 START_STEP=1
@@ -71,6 +74,7 @@ NEW_MODELS="${SCMULTIPREDICT_NEW_MODELS:-none}"
 NEW_MODEL_GENE_SET="${SCMULTIPREDICT_NEW_MODEL_GENE_SET:-}"
 USE_EXISTING_EXPORT="${SCMULTIPREDICT_USE_EXISTING_EXPORT:-false}"
 
+# Read each option and its value
 while [[ $# -gt 0 ]]; do
     case $1 in
         --dry-run)
@@ -147,6 +151,7 @@ EOF
 done
 
 # ─── Load cluster settings ──────────────────────────────────────────────────
+# Stop with setup hints if the settings file is missing, else load it
 if [ ! -f "$SETTINGS_FILE" ]; then
     echo "ERROR: Settings file not found: $SETTINGS_FILE"
     echo ""
@@ -160,6 +165,7 @@ fi
 source "$SETTINGS_FILE"
 
 # ─── Discover dataset configs ────────────────────────────────────────────────
+# Stop if CONFIGS_DIR is unset
 if [ -z "${CONFIGS_DIR:-}" ]; then
     echo "ERROR: CONFIGS_DIR is not set in settings file: $SETTINGS_FILE"
     echo ""
@@ -171,6 +177,7 @@ if [ -z "${CONFIGS_DIR:-}" ]; then
     exit 1
 fi
 
+# Stop if CONFIGS_DIR does not exist
 if [ ! -d "$CONFIGS_DIR" ]; then
     echo "ERROR: Configs directory not found: $CONFIGS_DIR"
     echo ""
@@ -180,6 +187,7 @@ if [ ! -d "$CONFIGS_DIR" ]; then
     exit 1
 fi
 
+# Configs of the named samples, or every config under CONFIGS_DIR
 CONFIG_FILES=()
 if [ -n "$SPECIFIC_DATASETS" ]; then
     IFS=',' read -ra DATASET_LIST <<< "$SPECIFIC_DATASETS"
@@ -206,6 +214,7 @@ else
 fi
 
 # ─── Build active step list ──────────────────────────────────────────────────
+# Steps from --start-step to --stop-step, within 1 to NUM_STEPS
 ACTIVE_STEPS=()
 for ((s=START_STEP; s<=STOP_STEP; s++)); do
     if [ "$s" -ge 1 ] && [ "$s" -le "$NUM_STEPS" ]; then
@@ -218,11 +227,13 @@ if [ ${#ACTIVE_STEPS[@]} -eq 0 ]; then
     exit 1
 fi
 
+# Clean up the new-model options; their jobs wait for the feature step (FEATURE_STEP)
 NEW_MODELS="$(echo "$NEW_MODELS" | tr '[:upper:]' '[:lower:]' | xargs)"
 NEW_MODEL_GENE_SET="$(echo "$NEW_MODEL_GENE_SET" | xargs)"
 USE_EXISTING_EXPORT="$(echo "$USE_EXISTING_EXPORT" | tr '[:upper:]' '[:lower:]' | xargs)"
 FEATURE_STEP=2
 NEW_MODELS_SCRIPT="$(cd "${PIPELINE_DIR}/.." && pwd)/submit_new_models.sh"
+# Stop if new models were asked for and submit_new_models.sh is not executable
 if [ "$NEW_MODELS" != "none" ] && [ ! -x "$NEW_MODELS_SCRIPT" ]; then
     echo "ERROR: new-model submission script is not executable: $NEW_MODELS_SCRIPT"
     echo "Run: chmod +x $NEW_MODELS_SCRIPT"
@@ -254,6 +265,7 @@ else
 echo "  Mode:          LIVE SUBMISSION"
 fi
 echo ""
+# List the samples and the steps with their resources
 echo "  Datasets (${#CONFIG_FILES[@]}):"
 for cfg in "${CONFIG_FILES[@]}"; do
     echo "    - $(basename "$(dirname "$cfg")")"
@@ -272,10 +284,12 @@ if $DRY_RUN; then
 fi
 
 # ─── Submit job chains ───────────────────────────────────────────────────────
+# Count of submitted jobs and the job chain of each sample
 TOTAL_JOBS=0
 declare -A ALL_JOB_CHAINS
 
 for cfg in "${CONFIG_FILES[@]}"; do
+    # Sample name and absolute config path
     dataset_name=$(basename "$(dirname "$cfg")")
     config_path=$(realpath "$cfg")
 
@@ -288,11 +302,13 @@ for cfg in "${CONFIG_FILES[@]}"; do
     dataset_log_dir="${LOG_BASE_DIR}/${dataset_name}"
     mkdir -p "$dataset_log_dir"
 
+    # Job ID of the previous step, of the feature step, and the printed chain
     prev_job_id=""
     feature_job_id=""
     job_chain=""
 
     for step_num in "${ACTIVE_STEPS[@]}"; do
+        # Job name and resources of this step
         step_name="${STEP_NAMES[$step_num]}"
         job_name="${step_name}_${dataset_name}"
         cpus=$(get_step_cpus $step_num)
@@ -320,11 +336,13 @@ for cfg in "${CONFIG_FILES[@]}"; do
 
         sbatch_args+=("${PIPELINE_DIR}/slurm/run_step.sbatch")
 
+        # Print the command on a dry run, else submit and keep the job ID
         if $DRY_RUN; then
             echo "    [DRY RUN] sbatch ${sbatch_args[*]}"
             prev_job_id="DRY_${step_num}"
         else
             job_output=$(sbatch "${sbatch_args[@]}" 2>&1)
+            # Stop this sample's chain if the submission failed
             if [ $? -ne 0 ]; then
                 echo "    ERROR submitting step $step_num: $job_output"
                 echo "    Aborting chain for dataset: $dataset_name"
@@ -335,12 +353,14 @@ for cfg in "${CONFIG_FILES[@]}"; do
             TOTAL_JOBS=$((TOTAL_JOBS + 1))
         fi
 
+        # Add the job to the chain and keep the feature step's job ID
         job_chain="${job_chain:+$job_chain → }${prev_job_id}"
         if [ "$step_num" -eq "$FEATURE_STEP" ]; then
             feature_job_id="$prev_job_id"
         fi
     done
 
+    # Submit the extra models for this sample, after its feature step when that step was submitted
     if [ "$NEW_MODELS" != "none" ]; then
         new_model_args=(
             --arm rna_only
@@ -366,6 +386,7 @@ for cfg in "${CONFIG_FILES[@]}"; do
         job_chain="${job_chain:+$job_chain → }new_models($NEW_MODELS)"
     fi
 
+    # Print and store this sample's chain
     echo "    Chain: $job_chain"
     echo ""
     ALL_JOB_CHAINS[$dataset_name]="$job_chain"
@@ -386,6 +407,7 @@ else
     echo "  Steps per dataset: ${#ACTIVE_STEPS[@]} (running SERIALLY)"
     echo ""
     echo "  Job chains:"
+    # Chain of each sample
     for dataset_name in "${!ALL_JOB_CHAINS[@]}"; do
         echo "    $dataset_name: ${ALL_JOB_CHAINS[$dataset_name]}"
     done

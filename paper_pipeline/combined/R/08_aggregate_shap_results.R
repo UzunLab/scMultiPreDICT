@@ -1,17 +1,27 @@
 #!/usr/bin/env Rscript
 # ============================================================================
-# Step_080: Aggregate SHAP Feature Importance Results
+# Step 08: Aggregate SHAP Feature Importance Results
 # ============================================================================
 # Aggregates per-gene outputs from 07_shap_feature_importance.R for one backend
 # and one or more gene sets.
+#
+# Input:  <OUTPUT_SHAP_DIR>/<backend>/<gene set>/<gene>/shap_feature_importance.csv
+# Output: <OUTPUT_SHAP_DIR>/<backend>/<gene set>/aggregated/ (combined, global, frequency,
+#         per-gene source and summary tables) and summary plots in
+#         <OUTPUT_FIGURES_DIR>/SHAP/<backend>/<gene set>/aggregated/
 #
 # Usage:
 #   Rscript 08_aggregate_shap_results.R --config /path/config.R --backend deepnn
 #   Rscript 08_aggregate_shap_results.R --config /path/config.R --backend random_forest --gene-set HVG
 # ============================================================================
 
+# Record start time
 start_time <- Sys.time()
 
+# ----------------------------------------------------------------------------
+# Helpers: command line, config and output folders
+# ----------------------------------------------------------------------------
+# Folder of this script (from Rscript --file=), "." when sourced interactively
 get_script_dir <- function() {
   args <- commandArgs(trailingOnly = FALSE)
   file_arg <- grep("^--file=", args, value = TRUE)
@@ -21,6 +31,7 @@ get_script_dir <- function() {
   "."
 }
 
+# Help text printed by --help
 print_usage <- function() {
   cat("
 Aggregate SHAP Results
@@ -38,10 +49,13 @@ Options:
 ")
 }
 
+# Named options from the command line; unnamed arguments are read as [gene set] [backend]
 parse_cli <- function(args) {
+  # Defaults for every option
   opts <- list(config = NULL, backend = NULL, gene_set = NULL, feature_arm = NULL, top_n = NULL, help = FALSE)
   positional <- character(0)
   i <- 1L
+  # Read each flag and its value
   while (i <= length(args)) {
     arg <- args[[i]]
     if (arg %in% c("--help", "-h")) {
@@ -68,12 +82,14 @@ parse_cli <- function(args) {
     }
   }
 
+  # Fill gene set and backend from unnamed arguments if not given as flags
   if (is.null(opts$gene_set) && length(positional) >= 1L) opts$gene_set <- positional[[1L]]
   if (is.null(opts$backend) && length(positional) >= 2L) opts$backend <- positional[[2L]]
   opts
 }
 
 
+# Feature arm label trimmed; NULL when empty
 normalize_feature_arm <- function(feature_arm) {
   if (is.null(feature_arm)) return(NULL)
   feature_arm <- trimws(as.character(feature_arm[[1L]]))
@@ -81,6 +97,7 @@ normalize_feature_arm <- function(feature_arm) {
   feature_arm
 }
 
+# Feature arm from --feature-arm, else SHAP_FEATURE_ARM, else the config's ATAC_FEATURE_APPROACH_LABEL
 feature_arm_from_cli_env_or_config <- function(cli_feature_arm = NULL) {
   cli_feature_arm <- normalize_feature_arm(cli_feature_arm)
   if (!is.null(cli_feature_arm)) return(cli_feature_arm)
@@ -94,16 +111,20 @@ feature_arm_from_cli_env_or_config <- function(cli_feature_arm = NULL) {
   NULL
 }
 
+# TRUE for the default called-peak arm, whose outputs sit directly in the SHAP folder
 is_default_peak_arm <- function(feature_arm) {
   is.null(feature_arm) || !nzchar(feature_arm) || identical(feature_arm, "peak_approach")
 }
 
+# Sets the feature arm in the config and rebuilds the SHAP and figure folders from the config's parameter folders
 apply_feature_arm_override <- function(feature_arm) {
   feature_arm <- normalize_feature_arm(feature_arm)
   if (is.null(feature_arm)) return(NULL)
 
+  # Set the arm globally
   ATAC_FEATURE_APPROACH_LABEL <<- feature_arm
 
+  # Rebuild the folders only if all path parts are defined in the config
   required <- c(
     "BASE_RESULTS_DIR", "SAMPLE_NAME", "DIMRED_METHOD_SUFFIX",
     "METACELL_PARAM_DIR", "FEATURE_PARAM_DIR"
@@ -130,6 +151,7 @@ apply_feature_arm_override <- function(feature_arm) {
   feature_arm
 }
 
+# Output folder of a feature arm: the base folder for peaks, <base>/<arm> otherwise (e.g. bins)
 feature_arm_output_root <- function(base_dir, feature_arm) {
   base_dir <- path.expand(base_dir)
   if (is_default_peak_arm(feature_arm)) return(base_dir)
@@ -137,6 +159,7 @@ feature_arm_output_root <- function(base_dir, feature_arm) {
   file.path(base_dir, feature_arm)
 }
 
+# Backend name mapped to random_forest or deepnn (aliases accepted)
 normalize_backend <- function(backend) {
   backend <- tolower(trimws(as.character(backend[[1L]])))
   if (backend %in% c("rf", "randomforest", "random_forest", "random-forest")) {
@@ -148,6 +171,7 @@ normalize_backend <- function(backend) {
   stop("Unknown SHAP backend: ", backend, ". Use deepnn or random_forest.")
 }
 
+# Folder name of a backend (RandomForest or DeepNN)
 backend_label <- function(backend) {
   switch(
     backend,
@@ -157,6 +181,7 @@ backend_label <- function(backend) {
   )
 }
 
+# Value of a config variable, or the default when the config does not set it
 config_value <- function(name, default = NULL) {
   if (exists(name, inherits = TRUE)) {
     return(get(name, inherits = TRUE))
@@ -164,20 +189,24 @@ config_value <- function(name, default = NULL) {
   default
 }
 
+# x, or y when x is NULL
 `%||%` <- function(x, y) {
   if (is.null(x)) y else x
 }
 
+# Config file from --config, else SCMULTIPREDICT_CONFIG, else config_template.R / config.R next to the script
 resolve_config_path <- function(config_arg, script_dir) {
   if (!is.null(config_arg) && nzchar(config_arg)) {
     return(normalizePath(path.expand(config_arg), mustWork = TRUE))
   }
 
+  # Use the config given in SCMULTIPREDICT_CONFIG
   env_config <- Sys.getenv("SCMULTIPREDICT_CONFIG", unset = "")
   if (nzchar(env_config)) {
     return(normalizePath(path.expand(env_config), mustWork = TRUE))
   }
 
+  # Fall back to a config in the script folder or the working folder
   candidates <- c(
     file.path(script_dir, "config_template.R"),
     file.path(script_dir, "config.R"),
@@ -193,6 +222,7 @@ resolve_config_path <- function(config_arg, script_dir) {
   stop("No config found. Pass --config /path/to/config.R or set SCMULTIPREDICT_CONFIG.")
 }
 
+# Gene sets to aggregate: --gene-set, else MODEL_GENE_SET; "both" = HVG and Random_genes
 gene_sets_from_config <- function(gene_set_arg) {
   if (!is.null(gene_set_arg) && nzchar(gene_set_arg)) {
     if (identical(gene_set_arg, "both")) {
@@ -209,6 +239,8 @@ gene_sets_from_config <- function(gene_set_arg) {
   }
 }
 
+# Modality of each feature name: ATAC for peak coordinates (chr1-100-200), bin names (L12, R3.5) or names containing
+# atac/peak/chromatin/accessibility; RNA otherwise
 infer_source <- function(feature_vec) {
   feature_vec <- as.character(feature_vec)
   is_coordinate_peak <- grepl("^chr([0-9]+|X|Y|M|MT)([:-]|_)[0-9]+[-_][0-9]+$", feature_vec)
@@ -218,22 +250,29 @@ infer_source <- function(feature_vec) {
   ifelse(is_atac, "ATAC", "RNA")
 }
 
+# CSV as a tibble; NULL when the file is missing or unreadable
 safe_read_csv <- function(path) {
   if (!file.exists(path)) return(NULL)
   tryCatch(readr::read_csv(path, show_col_types = FALSE), error = function(e) NULL)
 }
 
+# ----------------------------------------------------------------------------
+# Settings
+# ----------------------------------------------------------------------------
+# Parse the command-line options; print help and exit if asked
 opts <- parse_cli(commandArgs(trailingOnly = TRUE))
 if (isTRUE(opts$help)) {
   print_usage()
   quit(status = 0)
 }
 
+# Load the dataset config (defines the output folders and defaults below)
 script_dir <- get_script_dir()
 config_path <- resolve_config_path(opts$config, script_dir)
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# Load libraries
 suppressPackageStartupMessages({
   library(dplyr)
   library(readr)
@@ -242,12 +281,14 @@ suppressPackageStartupMessages({
   library(stringr)
 })
 
+# Backend, gene sets, number of features in the plots and feature arm (command line first, then config)
 backend <- normalize_backend(opts$backend %||% config_value("SHAP_MODEL_BACKEND", "deepnn"))
 backend_dir <- backend_label(backend)
 gene_sets_to_process <- gene_sets_from_config(opts$gene_set)
 top_n <- opts$top_n %||% as.integer(config_value("SHAP_TOP_N_FEATURES", 30L))
 feature_arm <- apply_feature_arm_override(feature_arm_from_cli_env_or_config(opts$feature_arm))
 
+# Fallback output folders when the config does not define them
 if (!exists("OUTPUT_SHAP_DIR", inherits = TRUE)) {
   OUTPUT_SHAP_DIR <- file.path(
     path.expand(config_value("BASE_RESULTS_DIR", ".")),
@@ -260,6 +301,7 @@ if (!exists("OUTPUT_FIGURES_DIR", inherits = TRUE)) {
   OUTPUT_FIGURES_DIR <- file.path(path.expand(OUTPUT_SHAP_DIR), "figures")
 }
 
+# Run settings in the log
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 080: Aggregate SHAP Feature Importance\n")
@@ -272,23 +314,31 @@ cat(sprintf("  Gene sets: %s\n", paste(gene_sets_to_process, collapse = ", ")))
 cat(sprintf("  SHAP dir: %s\n", path.expand(feature_arm_output_root(OUTPUT_SHAP_DIR, feature_arm))))
 cat("\n")
 
+# ----------------------------------------------------------------------------
+# Aggregation, one gene set at a time
+# ----------------------------------------------------------------------------
 for (gene_set_name in gene_sets_to_process) {
+  # Print a header for this gene set
   cat("\n", paste(rep("=", 70), collapse = ""), "\n")
   cat(sprintf(">>> Processing Gene Set: %s <<<\n", gene_set_name))
   cat(paste(rep("=", 70), collapse = ""), "\n")
 
+  # Per-gene SHAP folders of this backend and gene set; aggregated tables and figures go to "aggregated" subfolders
   shap_base <- file.path(path.expand(feature_arm_output_root(OUTPUT_SHAP_DIR, feature_arm)), backend_dir, gene_set_name)
   output_dir <- file.path(shap_base, "aggregated")
   fig_dir <- file.path(path.expand(feature_arm_output_root(OUTPUT_FIGURES_DIR, feature_arm)), "SHAP", backend_dir, gene_set_name, "aggregated")
   dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
   dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
 
+  # One folder per target gene (the aggregated folder excluded)
   gene_dirs <- list.dirs(shap_base, recursive = FALSE, full.names = TRUE)
   gene_dirs <- gene_dirs[basename(gene_dirs) != "aggregated"]
 
+  # Per-gene tables and genes without results
   shap_results <- list()
   genes_missing <- character(0)
 
+  # Read each gene's SHAP table; genes without a readable, non-empty table are counted as missing
   for (gene_dir in gene_dirs) {
     gene_name <- basename(gene_dir)
     shap_file <- file.path(gene_dir, "shap_feature_importance.csv")
@@ -299,6 +349,8 @@ for (gene_set_name in gene_sets_to_process) {
       next
     }
 
+    # Fill identifier columns missing from a per-gene table (a random forest table without SHAPExplainer is labelled
+    # KernelExplainer_legacy)
     if (!"Gene" %in% names(shap_df)) shap_df$Gene <- gene_name
     if (!"GeneSet" %in% names(shap_df)) shap_df$GeneSet <- gene_set_name
     if (!"ModelBackend" %in% names(shap_df)) shap_df$ModelBackend <- backend_dir
@@ -311,6 +363,7 @@ for (gene_set_name in gene_sets_to_process) {
     }
     if (!"MeanSHAP" %in% names(shap_df)) shap_df$MeanSHAP <- NA_real_
 
+    # Same column types in every gene's table so the tables can be stacked
     character_columns <- intersect(
       c("Gene", "GeneSet", "ModelBackend", "ModelSource", "SHAPExplainer", "Feature", "Source"),
       names(shap_df)
@@ -322,18 +375,22 @@ for (gene_set_name in gene_sets_to_process) {
     shap_results[[gene_name]] <- shap_df
   }
 
+  # Print the gene counts
   cat(sprintf("  Genes with SHAP results: %d\n", length(shap_results)))
   cat(sprintf("  Gene directories missing readable SHAP results: %d\n", length(genes_missing)))
 
+  # Skip the gene set if no gene has SHAP results
   if (length(shap_results) == 0) {
     cat("  WARNING: No SHAP results found. Run 07_shap_feature_importance.R first.\n")
     next
   }
 
+  # All genes in one table, each feature labelled RNA or ATAC
   all_shap <- dplyr::bind_rows(shap_results)
   all_shap <- all_shap %>%
     mutate(Source = infer_source(Feature))
 
+  # Stop if the genes were explained with different SHAP explainers (their values are not comparable)
   explainer_values <- sort(unique(na.omit(as.character(all_shap$SHAPExplainer))))
   if (length(explainer_values) == 0L) {
     explainer_values <- "unknown"
@@ -348,9 +405,12 @@ for (gene_set_name in gene_sets_to_process) {
   shap_explainer_label <- explainer_values[[1L]]
   cat(sprintf("  SHAP explainer: %s\n", shap_explainer_label))
 
+  # Combined table: one row per gene and feature
   combined_file <- file.path(output_dir, "all_genes_shap_combined.csv")
   readr::write_csv(all_shap, combined_file)
 
+  # Global importance per feature: mean, median and SD of its mean |SHAP| across genes, its mean and median signed
+  # SHAP, and the number of genes it was a feature of; ranked by mean |SHAP|
   global_importance <- all_shap %>%
     group_by(Feature, Source, ModelBackend, GeneSet, SHAPExplainer) %>%
     summarise(
@@ -365,23 +425,28 @@ for (gene_set_name in gene_sets_to_process) {
     arrange(desc(Mean_SHAP))
   readr::write_csv(global_importance, file.path(output_dir, "global_feature_importance.csv"))
 
+  # The same features ranked by the size of their mean signed SHAP (direction of effect)
   global_signed_importance <- global_importance %>%
     filter(is.finite(MeanSignedSHAP)) %>%
     mutate(AbsMeanSignedSHAP = abs(MeanSignedSHAP)) %>%
     arrange(desc(AbsMeanSignedSHAP))
   readr::write_csv(global_signed_importance, file.path(output_dir, "global_signed_feature_effects.csv"))
 
+  # Top 20 features of each gene by mean |SHAP|
   top20_per_gene <- all_shap %>%
     group_by(Gene) %>%
     slice_max(order_by = MeanAbsSHAP, n = 20, with_ties = FALSE) %>%
     ungroup()
 
+  # Number and percentage of genes with each feature among their top 20
   feature_frequency <- top20_per_gene %>%
     count(Feature, Source, name = "Frequency") %>%
     arrange(desc(Frequency)) %>%
     mutate(Pct_Genes = 100 * Frequency / n_distinct(all_shap$Gene))
   readr::write_csv(feature_frequency, file.path(output_dir, "feature_frequency_in_top20.csv"))
 
+  # Per gene and modality: total, mean and signed SHAP of its top-20 features and the modality's share of the top-20
+  # total |SHAP|
   per_gene_source_contribution <- top20_per_gene %>%
     group_by(Gene, Source) %>%
     summarise(
@@ -399,6 +464,7 @@ for (gene_set_name in gene_sets_to_process) {
     arrange(Gene, Source)
   readr::write_csv(per_gene_source_contribution, file.path(output_dir, "per_gene_source_contribution_top20.csv"))
 
+  # RNA vs ATAC over all gene-feature pairs: number of features and mean, median and total |SHAP|
   source_comparison <- all_shap %>%
     group_by(Source, SHAPExplainer) %>%
     summarise(
@@ -410,6 +476,7 @@ for (gene_set_name in gene_sets_to_process) {
     )
   readr::write_csv(source_comparison, file.path(output_dir, "source_comparison.csv"))
 
+  # One-row summary of the gene set: counts, mean |SHAP| per modality and the top feature
   summary_stats <- data.frame(
     ModelBackend = backend_dir,
     GeneSet = gene_set_name,
@@ -426,15 +493,21 @@ for (gene_set_name in gene_sets_to_process) {
   )
   readr::write_csv(summary_stats, file.path(output_dir, "summary_statistics.csv"))
 
+  # --------------------------------------------------------------------------
+  # Summary plots (PNG and PDF)
+  # --------------------------------------------------------------------------
+  # Colours of the modalities and of the effect directions
   source_palette <- c("RNA" = "#4C78A8", "ATAC" = "#59A14F")
   direction_palette <- c("Pushes prediction up" = "#C44E5C", "Pushes prediction down" = "#4C78A8")
 
+  # Labels cut to `width` characters with "..."
   shorten_labels <- function(x, width = 42L) {
     x <- as.character(x)
     too_long <- nchar(x) > width
     x[too_long] <- paste0(substr(x[too_long], 1L, width - 3L), "...")
     x
   }
+  # Shortened labels, numbered when shortening makes two the same
   make_display_labels <- function(features, width = 42L) {
     labels <- shorten_labels(features, width = width)
     if (anyDuplicated(labels)) {
@@ -442,6 +515,7 @@ for (gene_set_name in gene_sets_to_process) {
     }
     labels
   }
+  # Plot theme: white background, framed panel, legend at the bottom
   shap_plot_theme <- function(base_size = 11) {
     theme_classic(base_size = base_size, base_family = "sans") +
       theme(
@@ -461,6 +535,7 @@ for (gene_set_name in gene_sets_to_process) {
         plot.margin = margin(10, 14, 10, 10)
       )
   }
+  # Saves a plot as PNG and as PDF (cairo when available) with the same name
   save_plot_pair <- function(path_png, plot, width, height, dpi = 450, bg = "white") {
     path_pdf <- sub("\\.png$", ".pdf", path_png)
     ggplot2::ggsave(path_png, plot, width = width, height = height, dpi = dpi, bg = bg, limitsize = FALSE)
@@ -469,6 +544,7 @@ for (gene_set_name in gene_sets_to_process) {
     invisible(c(png = path_png, pdf = path_pdf))
   }
 
+  # 01: top features by mean |SHAP| across genes, coloured by modality
   p1_data <- global_importance %>%
     slice_head(n = top_n) %>%
     mutate(
@@ -490,6 +566,7 @@ for (gene_set_name in gene_sets_to_process) {
     theme(axis.text.y = element_text(size = ifelse(top_n > 25, 8.5, 9.5)))
   save_plot_pair(file.path(fig_dir, "01_global_feature_importance.png"), p1, width = 10.2, height = max(6.2, top_n * 0.23))
 
+  # 02: features most often among the genes' top 20
   p2_data <- feature_frequency %>%
     slice_head(n = top_n) %>%
     mutate(
@@ -511,6 +588,7 @@ for (gene_set_name in gene_sets_to_process) {
     theme(axis.text.y = element_text(size = ifelse(top_n > 25, 8.5, 9.5)))
   save_plot_pair(file.path(fig_dir, "02_feature_frequency_top20.png"), p2, width = 10.2, height = max(6.2, top_n * 0.23))
 
+  # 03: distribution of mean |SHAP| of RNA and ATAC gene-feature pairs (log scale, zeros left out)
   p3 <- all_shap %>%
     filter(is.finite(MeanAbsSHAP), MeanAbsSHAP > 0) %>%
     ggplot(aes(x = Source, y = MeanAbsSHAP, fill = Source)) +
@@ -535,6 +613,7 @@ for (gene_set_name in gene_sets_to_process) {
     )
   save_plot_pair(file.path(fig_dir, "03_source_shap_distribution.png"), p3, width = 6.8, height = 5.6)
 
+  # Remove plots 04, 05 and 07 if present in the folder (this script does not make them)
   unlink(file.path(fig_dir, "04_source_composition_top20.png"))
   unlink(file.path(fig_dir, "04_source_composition_top20.pdf"))
   unlink(file.path(fig_dir, c(
@@ -544,6 +623,8 @@ for (gene_set_name in gene_sets_to_process) {
     "07_signed_shap_heatmap.pdf"
   )))
 
+  # 06: genes ranked by the ATAC share of their top-20 |SHAP| (genes with no ATAC feature in the top 20 left out;
+  # a placeholder plot when no gene has one)
   atac_contribution <- per_gene_source_contribution %>%
     filter(Source == "ATAC") %>%
     mutate(
@@ -608,6 +689,7 @@ for (gene_set_name in gene_sets_to_process) {
   }
 
 
+  # 08: top features by size of mean signed SHAP, coloured by direction
   if (nrow(global_signed_importance) > 0L) {
     p8_data <- global_signed_importance %>%
       slice_head(n = top_n) %>%
@@ -633,11 +715,13 @@ for (gene_set_name in gene_sets_to_process) {
     save_plot_pair(file.path(fig_dir, "08_global_signed_feature_effects.png"), p8, width = 10.2, height = max(6.2, top_n * 0.23))
   }
 
+  # Print the output paths
   cat(sprintf("  Saved combined CSV: %s\n", combined_file))
   cat(sprintf("  Saved aggregate outputs: %s\n", output_dir))
   cat(sprintf("  Saved aggregate figures: %s\n", fig_dir))
 }
 
+# Total run time in the log
 end_time <- Sys.time()
 runtime <- difftime(end_time, start_time, units = "mins")
 

@@ -19,8 +19,10 @@ CANCERS = {
     "LUAD": ["LUAD_T255", "LUAD_T264"],
 }
 
+# Folder of the ATAC-only target lists
 ATAC_DIR = os.path.join(OUT_DIR, "atac_only")
 os.makedirs(ATAC_DIR, exist_ok=True)
+# Per sample: eligible genes, those not yet modelled, and the counts
 rows = []
 for cancer, samples in CANCERS.items():
     table = pd.read_csv(os.path.join(SOURCE, "tables", f"{cancer}_HPA_unfavourable_annotated.csv"))
@@ -38,6 +40,7 @@ for cancer, samples in CANCERS.items():
         rows.append({"Cancer": cancer, "Sample": sample, "HPA_unfavourable": len(table), "Eligible": len(eligible),
                      "Already_modelled": len(set(eligible) & modelled), "Rest": len(rest)})
 
+# Save and print the counts
 counts = pd.DataFrame(rows)
 counts.to_csv(os.path.join(OUT_DIR, "rest_target_counts.csv"), index=False)
 print(counts.to_string(index=False))

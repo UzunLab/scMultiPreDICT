@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_050b: Combined gene-specific feature extraction using genome-wide ATAC bins
+# Step 04: Combined gene-specific feature extraction using genome-wide ATAC bins
 # ============================================================================
 # Purpose: build combined predictors where the ATAC modality is represented by
 # precomputed genome-wide fixed-width bins. Gene-specific features are extracted
@@ -39,6 +39,7 @@ suppressPackageStartupMessages({
 # ----------------------------------------------------------------------------
 # Load configuration
 # ----------------------------------------------------------------------------
+# Folder of this script (sourced or run with Rscript)
 get_script_dir <- function() {
   sourced_files <- Filter(Negate(is.null), lapply(sys.frames(), function(x) x$ofile))
   if (length(sourced_files) > 0) {
@@ -53,6 +54,7 @@ get_script_dir <- function() {
 }
 script_dir <- get_script_dir()
 
+# Config: SCMULTIPREDICT_CONFIG, otherwise config_template.R next to this script
 env_config <- Sys.getenv("SCMULTIPREDICT_CONFIG", unset = "")
 if (nchar(env_config) > 0) {
   config_path <- normalizePath(env_config, mustWork = FALSE)
@@ -71,15 +73,18 @@ if (!file.exists(config_path)) {
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# Genome annotation packages of the config, if defined
 if (exists("load_annotation_packages", inherits = TRUE) &&
     is.function(get("load_annotation_packages", inherits = TRUE))) {
   load_annotation_packages()
 }
 
+# Shared helpers: gene annotation, ATAC LSI, binning
 for (shared_helper in c("gene_annotation_utils.R", "atac_lsi_utils.R", "binning_utils.R")) {
   source(file.path(script_dir, "..", "..", "shared", "R", shared_helper))
 }
 
+# Output folders of the config, if defined
 if (exists("create_output_directories", inherits = TRUE) &&
     is.function(get("create_output_directories", inherits = TRUE))) {
   create_output_directories()
@@ -88,6 +93,7 @@ if (exists("create_output_directories", inherits = TRUE) &&
 # ----------------------------------------------------------------------------
 # Resolve bin-specific paths and thresholds
 # ----------------------------------------------------------------------------
+# Defaults for settings the config does not set (bin size, minimum bins per gene, RNA predictor counts)
 if (!exists("ATAC_BIN_SIZE_BP")) ATAC_BIN_SIZE_BP <- 500L
 if (!exists("ATAC_BIN_LABEL")) {
   ATAC_BIN_LABEL <- sprintf("bins_%dbp_genomewide", as.integer(ATAC_BIN_SIZE_BP))
@@ -106,6 +112,7 @@ if (!exists("ATAC_FEATURES_HVG_SELECTION_NFEATURES")) {
   ATAC_FEATURES_HVG_SELECTION_NFEATURES <- if (exists("N_VARIABLE_FEATURES")) N_VARIABLE_FEATURES else 3000L
 }
 
+# Metacell and feature folders of the config
 base_metacell_dir <- if (exists("OUTPUT_METACELLS_DIR")) {
   OUTPUT_METACELLS_DIR
 } else {
@@ -117,6 +124,7 @@ base_features_dir <- if (exists("OUTPUT_FEATURES_DIR")) {
   file.path(".", "features")
 }
 
+# Bin metacell input and bin feature output folders
 if (!exists("ATAC_BIN_METACELL_INPUT_DIR")) {
   ATAC_BIN_METACELL_INPUT_DIR <- file.path(base_metacell_dir, ATAC_BIN_LABEL)
 }
@@ -128,16 +136,19 @@ ATAC_BIN_METACELL_INPUT_DIR <- path.expand(ATAC_BIN_METACELL_INPUT_DIR)
 ATAC_BIN_FEATURES_OUTPUT_DIR <- path.expand(ATAC_BIN_FEATURES_OUTPUT_DIR)
 dir.create(ATAC_BIN_FEATURES_OUTPUT_DIR, recursive = TRUE, showWarnings = FALSE)
 
+# First value unless NULL
 `%||%` <- function(a, b) if (!is.null(a)) a else b
 
 # ----------------------------------------------------------------------------
 # Load the combined bin bundle and determine RNA HVG feature predictors
 # ----------------------------------------------------------------------------
+# Bin metacell outputs of all splits; error if they hold no RNA
 bundle <- load_bin_metacell_bundle(ATAC_BIN_METACELL_INPUT_DIR)
 if (is.null(bundle$train$rna_log1p)) {
   stop("Dense bin metacell outputs do not contain RNA data. Re-run 03_metacell_creation_pca_lsi_bins_dense.R.")
 }
 
+# ATAC values are computed on demand when the bundle stores no bin matrix
 needs_on_demand_atac <- any(!vapply(
   bundle[c("train", "validation", "test")],
   function(split_bundle) !is.null(split_bundle$atac_log1p),
@@ -145,6 +156,7 @@ needs_on_demand_atac <- any(!vapply(
 ))
 raw_counts_by_split_all <- NULL
 
+# Raw genome-wide bin counts for on-demand ATAC values (folder from the bundle or the config)
 if (needs_on_demand_atac) {
   counts_input_dir <- normalize_optional_path_bin(bundle$metadata$counts_input_dir %||% "")
   if (!nzchar(counts_input_dir) && exists("ATAC_BIN_GENOME_INPUT_DIR")) {
@@ -165,6 +177,7 @@ if (needs_on_demand_atac) {
   ))
 }
 
+# Bin ranges, gene sets, window and bin size from the bundle; thresholds from the config
 feature_ranges <- bundle$metadata$bin_ranges
 gene_sets <- bundle$metadata$gene_sets
 gene_window_kb <- as.integer(bundle$metadata$gene_window_kb)
@@ -173,6 +186,7 @@ min_bins_per_gene <- as.integer(ATAC_FEATURES_MIN_BINS_PER_GENE)
 n_hvg_features <- as.integer(ATAC_FEATURES_N_HVG_FEATURES)
 hvg_selection_nfeatures <- as.integer(ATAC_FEATURES_HVG_SELECTION_NFEATURES)
 
+# Split Seurat object: INPUT_SEURAT_SPLITS if it exists, otherwise from OUTPUT_SPLITS_DIR
 if (exists("INPUT_SEURAT_SPLITS") &&
     nzchar(INPUT_SEURAT_SPLITS) &&
     file.exists(path.expand(INPUT_SEURAT_SPLITS))) {
@@ -187,6 +201,7 @@ if (!file.exists(seurat_file)) {
   stop(sprintf("Combined split Seurat object not found: %s", seurat_file))
 }
 
+# Split Seurat object; must have an RNA assay and split labels
 seurat_obj <- readRDS(seurat_file)
 if (!"RNA" %in% names(seurat_obj@assays)) {
   stop("RNA assay not found in the split Seurat object.")
@@ -195,11 +210,13 @@ if (!"data_split" %in% colnames(seurat_obj@meta.data)) {
   stop("data_split column not found in the Seurat object metadata.")
 }
 
+# Training cells; error if none
 train_cells <- colnames(seurat_obj)[seurat_obj$data_split == "train"]
 if (length(train_cells) == 0) {
   stop("No training cells found in the split Seurat object.")
 }
 
+# Training HVGs (vst); the top n_hvg_features are the RNA predictors
 seurat_train <- seurat_obj[, train_cells]
 DefaultAssay(seurat_train) <- "RNA"
 seurat_train <- FindVariableFeatures(
@@ -213,6 +230,7 @@ top_hvg_features <- head(
   min(n_hvg_features, length(VariableFeatures(seurat_train)))
 )
 
+# RNA predictor matrix (cells x genes) of one split, target excluded; NULL if none
 extract_hvg_features <- function(gene_name, hvg_list, split_bundle) {
   hvg_features <- setdiff(hvg_list, gene_name)
   hvg_features <- intersect(hvg_features, rownames(split_bundle$rna_log1p))
@@ -226,11 +244,13 @@ extract_hvg_features <- function(gene_name, hvg_list, split_bundle) {
   hvg_matrix
 }
 
+# Bin matrix (cells x bins) of one split: stored values, or smoothed CPM/log1p computed from raw counts
 extract_atac_features <- function(feature_names, split_name, split_bundle) {
   if (!is.null(split_bundle$atac_log1p)) {
     return(extract_feature_matrix_by_name(feature_names, split_bundle))
   }
 
+  # On-demand mode needs the raw counts, the smoothing matrix and the smoothed library sizes
   if (is.null(raw_counts_by_split_all)) {
     stop("On-demand ATAC extraction requested, but raw genome-wide bin counts were not loaded.")
   }
@@ -246,6 +266,7 @@ extract_atac_features <- function(feature_names, split_name, split_bundle) {
     stop(sprintf("Raw genome-wide bin counts are missing for split '%s'.", split_name))
   }
 
+  # Bins present in the counts; all split cells must be present
   available <- intersect(feature_names, rownames(raw_counts))
   if (length(available) == 0) return(NULL)
 
@@ -258,6 +279,7 @@ extract_atac_features <- function(feature_names, split_name, split_bundle) {
     ))
   }
 
+  # Smoothed log1p values of the selected bins (library sizes of the whole smoothed matrix)
   counts_subset <- raw_counts[available, cells, drop = FALSE]
   smoothed <- smooth_selected_atac_features(
     feature_counts = counts_subset,
@@ -273,6 +295,7 @@ extract_atac_features <- function(feature_names, split_name, split_bundle) {
 
 cat("\n=== Extracting gene annotations ===\n")
 
+# Gene annotation from the ATAC assay; otherwise from EnsDb with UCSC chromosome names
 gene_annotation <- tryCatch(
   Annotation(seurat_obj[["ATAC"]]),
   error = function(e) NULL
@@ -293,10 +316,12 @@ if (!is.null(gene_annotation) && length(gene_annotation) > 0) {
   cat(sprintf("Using EnsDb fallback annotation: %d entries\n", length(gene_annotation)))
 }
 
+# Annotation and bin ranges on the same chromosome names
 harmonized <- harmonize_annotation_to_features(gene_annotation, feature_ranges)
 gene_annotation <- harmonized$gene_annotation
 feature_ranges <- harmonized$feature_ranges
 
+# Step banner and settings
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 050b: Feature Extraction (Combined genome-wide bins)\n")
@@ -322,10 +347,12 @@ for (set_name in names(gene_sets)) {
   cat(sprintf("\n>>> Processing gene set: %s <<<\n", set_name))
   cat(paste(rep("-", 70), collapse = ""), "\n")
 
+  # Targets of the set; output folder
   target_genes <- gene_sets[[set_name]]
   set_output_dir <- file.path(ATAC_BIN_FEATURES_OUTPUT_DIR, set_name)
   dir.create(set_output_dir, recursive = TRUE, showWarnings = FALSE)
 
+  # Bins in each target's TSS window
   mapping_info <- build_gene_to_feature_names(
     feature_ranges = feature_ranges,
     gene_annotation = gene_annotation,
@@ -333,17 +360,20 @@ for (set_name in names(gene_sets)) {
     gene_window_kb = gene_window_kb
   )
 
+  # Genes with at least min_bins_per_gene bins kept
   gene_to_bin_names <- mapping_info$gene_to_feature_names
   valid_genes <- names(gene_to_bin_names)[lengths(gene_to_bin_names) >= min_bins_per_gene]
   gene_to_bin_names <- gene_to_bin_names[valid_genes]
 
   cat(sprintf("Genes with >= %d bins: %d\n", min_bins_per_gene, length(gene_to_bin_names)))
 
+  # Features per gene; progress printed in 20 steps
   gene_features <- list()
   n_genes <- length(gene_to_bin_names)
   progress_interval <- max(1L, floor(max(1L, n_genes) / 20L))
 
   for (i in seq_along(gene_to_bin_names)) {
+    # Bins of this gene
     gene_name <- names(gene_to_bin_names)[i]
     gene_bin_names <- gene_to_bin_names[[i]]
 
@@ -351,6 +381,7 @@ for (set_name in names(gene_sets)) {
       cat(sprintf("  [%d/%d] %.1f%% complete\r", i, n_genes, 100 * i / n_genes))
     }
 
+    # Bin and RNA predictor matrices of each split; gene skipped if any is missing
     train_bins <- extract_atac_features(gene_bin_names, "train", bundle$train)
     val_bins <- extract_atac_features(gene_bin_names, "validation", bundle$validation)
     test_bins <- extract_atac_features(gene_bin_names, "test", bundle$test)
@@ -364,6 +395,7 @@ for (set_name in names(gene_sets)) {
       next
     }
 
+    # Bins and predictors present in all splits; gene skipped if too few
     common_bins <- Reduce(intersect, list(colnames(train_bins), colnames(val_bins), colnames(test_bins)))
     common_hvgs <- Reduce(intersect, list(colnames(train_hvgs), colnames(val_hvgs), colnames(test_hvgs)))
 
@@ -383,6 +415,7 @@ for (set_name in names(gene_sets)) {
     # Both ATAC bins and RNA HVGs are now scaled together in model training step
     # (05_linear_tree_models.R, 06_neural_network.R)
 
+    # Target position and window for the feature metadata
     target_gene_metadata <- build_target_gene_metadata_from_mapping(
       gene_name = gene_name,
       gene_annotation_set = mapping_info$gene_annotation_set,
@@ -390,6 +423,7 @@ for (set_name in names(gene_sets)) {
       gene_window_kb = gene_window_kb
     )
 
+    # Bin labels by position relative to the TSS (L<n> upstream, R<n> downstream)
     pos_labels <- assign_tss_relative_labels(
       bin_names = common_bins,
       gene_name = gene_name,
@@ -402,6 +436,7 @@ for (set_name in names(gene_sets)) {
     colnames(val_bins) <- pos_labels[common_bins]
     colnames(test_bins) <- pos_labels[common_bins]
 
+    # Positional label to bin name map
     label_map <- data.frame(
       positional_label = pos_labels[common_bins],
       original_bin_name = common_bins,
@@ -409,6 +444,7 @@ for (set_name in names(gene_sets)) {
       stringsAsFactors = FALSE
     )
 
+    # Genomic metadata of each bin feature
     atac_feature_metadata <- build_atac_bin_feature_metadata(
       exported_feature_names = pos_labels[common_bins],
       original_bin_names = common_bins,
@@ -416,10 +452,12 @@ for (set_name in names(gene_sets)) {
       target_metadata = target_gene_metadata
     )
 
+    # Features: bins then RNA predictors
     train_X <- cbind(train_bins, train_hvgs)
     val_X <- cbind(val_bins, val_hvgs)
     test_X <- cbind(test_bins, test_hvgs)
 
+    # Target values of each split; gene skipped if missing
     train_y <- extract_gene_expression_from_split(gene_name, bundle$train)
     val_y <- extract_gene_expression_from_split(gene_name, bundle$validation)
     test_y <- extract_gene_expression_from_split(gene_name, bundle$test)
@@ -428,6 +466,7 @@ for (set_name in names(gene_sets)) {
       next
     }
 
+    # Features, target values and cells of each split, with feature names and metadata
     gene_features[[gene_name]] <- list(
       gene_name = gene_name,
       atac_feature_type = bundle$metadata$atac_feature_type,
@@ -452,9 +491,11 @@ for (set_name in names(gene_sets)) {
   }
   cat("\n")
 
+  # Genes that failed dropped
   gene_features <- gene_features[!vapply(gene_features, is.null, logical(1))]
 
   cat(sprintf("Successfully extracted features for %d genes\n", length(gene_features)))
+  # Median and range of bins and total features
   if (length(gene_features) > 0) {
     bins_summary <- vapply(gene_features, function(x) x$n_bins, numeric(1))
     total_summary <- vapply(gene_features, function(x) x$n_total_features, numeric(1))
@@ -463,10 +504,12 @@ for (set_name in names(gene_sets)) {
     cat(sprintf("Range:                      [%d, %d]\n", min(bins_summary), max(bins_summary)))
   }
 
+  # Features saved as gene_specific_features.rds
   saveRDS(gene_features, file.path(set_output_dir, "gene_specific_features.rds"))
   cat(sprintf("Saved: %s\n", file.path(set_output_dir, "gene_specific_features.rds")))
 
   if (length(gene_features) > 0) {
+    # One row per gene: feature counts and cells per split
     feature_metadata <- data.frame(
       gene_name = names(gene_features),
       n_bins = vapply(gene_features, function(x) x$n_bins, numeric(1)),
@@ -485,6 +528,7 @@ for (set_name in names(gene_sets)) {
     cat(sprintf("Saved metadata: %s\n", file.path(set_output_dir, "gene_features_metadata.csv")))
   }
 
+  # Settings of this extraction saved as feature_extraction_params.rds
   saveRDS(
     list(
       gene_set = set_name,
@@ -506,6 +550,7 @@ for (set_name in names(gene_sets)) {
   cat(sprintf("Saved parameters: %s\n", file.path(set_output_dir, "feature_extraction_params.rds")))
 }
 
+# Completion banner
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("Combined genome-wide bin feature extraction complete\n")

@@ -5,6 +5,7 @@
 
 # Folder variables (scmp_path) from dataset_preparation/paths.R
 source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])), "..", "..", "dataset_preparation", "paths.R"))
+# Target folder and number of targets per cell type
 TARGET_DIR <- file.path(scmp_path("SCMP_RESULTS_ROOT"), "TARGETS1000_2026-10-22/scRNA_scATAC/data/processed/target_genes")
 N_TARGETS <- 1000
 # Whole tissue and its cell types
@@ -22,6 +23,7 @@ for (tissue in names(TISSUES)) {
   files <- file.path(TARGET_DIR, TISSUES[[tissue]], paste0("target_genes_hvg_", N_TARGETS, ".txt"))
   missing <- files[!file.exists(files)]
   if (length(missing) > 0) stop("Target files missing for ", tissue, ":\n", paste(missing, collapse = "\n"))
+  # Union of the cell types' targets, saved in the tissue's folder
   targets <- setNames(lapply(files, readLines), TISSUES[[tissue]])
   union_genes <- sort(unique(unlist(targets)))
   out_dir <- file.path(TARGET_DIR, tissue)

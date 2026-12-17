@@ -11,6 +11,7 @@ source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE)
 
 suppressPackageStartupMessages({ library(readr); library(dplyr) })
 
+# Output folders, smallest cell type kept, smallest population used for peak calling, and the raw E7.5_rep2 matrix prefix
 PREP_DIR <- file.path(RESULTS_ROOT, "DATASET_PREP_2026-10-22")
 PROCESSED_DIR <- file.path(RESULTS_ROOT, "TARGETS1000_2026-10-22/scRNA_scATAC/data/processed")
 MIN_CELLS <- 450
@@ -35,8 +36,10 @@ SAMPLES <- list(
        names = c(Neurons = "MOUSE_BRAIN_Neurons", Oligodendrocytes = "MOUSE_BRAIN_Oligodendrocytes", Astrocytes = "MOUSE_BRAIN_Astrocytes",
                  `Endothelial cells` = "MOUSE_BRAIN_Endothelial", Microglia = "MOUSE_BRAIN_Microglia"))
 )
+# Create the barcode folder
 dir.create(file.path(PREP_DIR, "cells"), recursive = TRUE, showWarnings = FALSE)
 
+# One whole-tissue row and one row per cell type for each sample
 rows <- list()
 for (s in SAMPLES) {
   labels <- read_tsv(s$labels, show_col_types = FALSE)
@@ -44,7 +47,9 @@ for (s in SAMPLES) {
   # Cell types of the design: listed and with >= MIN_CELLS cells
   types <- names(s$names)[names(s$names) %in% names(sizes)[sizes >= MIN_CELLS]]
   if (length(types) != length(s$names)) stop("Cell types below ", MIN_CELLS, " cells in ", s$tissue, ": ", paste(setdiff(names(s$names), types), collapse = ", "))
+  # Raw matrix files of the sample, or empty when the source object's counts are used
   raw <- if (nzchar(s$raw)) paste0(s$raw, c("matrix.mtx.gz", "features.tsv.gz", "barcodes.tsv.gz")) else c("", "", "")
+  # Whole-tissue peaks, used by the cell-type rows
   tissue_peaks <- file.path(PROCESSED_DIR, "seurat_obj", s$tissue, "macs2", paste0(s$tissue, "_peaks.rds"))
   # Whole tissue: all cells of the source object
   rows[[length(rows) + 1]] <- tibble(dataset = s$tissue, genome = s$genome, n_cells = nrow(labels), source_rds = s$source,
@@ -61,6 +66,7 @@ for (s in SAMPLES) {
                                        gene_filter_celltypes = "", peak_call_min_cells = "", peaks_file = tissue_peaks)
   }
 }
+# Save and print the manifest
 manifest <- bind_rows(rows)
 write_tsv(manifest, file.path(PREP_DIR, "redesign_manifest.tsv"), na = "")
 print(as.data.frame(manifest %>% select(dataset, n_cells, gene_filter_celltypes, peak_call_min_cells)))

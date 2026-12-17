@@ -6,7 +6,9 @@
 # tissues the union of its cell types' target genes as HVG_GENE_FILE.
 # Usage: bash 02_redesign_configs.sh [--dry-run]
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Run and results folders, and --dry-run
 PEAK=${SCMP_RUNS_ROOT}
 RESULTS=${SCMP_RESULTS_ROOT}
 NEW_RESULTS=$RESULTS/TARGETS1000_2026-10-22
@@ -28,15 +30,18 @@ set_value() {
   sed -i -E "s#${pattern}#${replacement}#" "$file"
 }
 
+# Config of each tissue and cell type in each arm
 for TISSUE in "${!TISSUE_CONFIG[@]}"; do
   for CONTEXT in $TISSUE ${CELL_TYPES[$TISSUE]}; do
     for ARM in scRNA_scATAC scRNA_only scATAC_only; do
+      # Source config and new config path; skip on a dry run
       SRC=$PEAK/$ARM/configs/${TISSUE_CONFIG[$TISSUE]}/config.R
       DST=$PEAK/TARGETS1000/$ARM/configs/$CONTEXT/config.R
       if $DRY_RUN; then echo "would write $ARM/$CONTEXT from ${TISSUE_CONFIG[$TISSUE]}"; continue; fi
       mkdir -p "$(dirname "$DST")"
       # Results paths of all three arms moved under TARGETS1000_2026-10-22
-      sed -E "s#EWURA_ESI/(scRNA_scATAC|scRNA_only|scATAC_only)/#EWURA_ESI/TARGETS1000_2026-10-22/\1/#g" "$SRC" > "$DST"
+      sed -E "s#${RESULTS}/(scRNA_scATAC|scRNA_only|scATAC_only)/#${NEW_RESULTS}/\1/#g" "$SRC" > "$DST"
+      # Sample name, 1,000 targets and no saved models
       set_value "$DST" '^SAMPLE_NAME <- "[^"]*"' "SAMPLE_NAME <- \"$CONTEXT\""
       set_value "$DST" '^N_HVG_GENES <- [0-9]+' 'N_HVG_GENES <- 1000'
       set_value "$DST" '"SCMP_SAVE_TRAINED_MODELS", "TRUE"' '"SCMP_SAVE_TRAINED_MODELS", "FALSE"'

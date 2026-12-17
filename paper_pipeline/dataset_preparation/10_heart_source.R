@@ -11,11 +11,13 @@
 # Usage: Rscript 10_heart_source.R heart_rv [--metrics-only]
 #        (R with Seurat, Signac, SingleR, EnsDb.Hsapiens.v86)
 
+# Packages for Seurat/Signac, SingleR, the hg38 annotation, and tables and plots
 suppressPackageStartupMessages({
   library(Seurat); library(Signac); library(SingleR); library(GenomeInfoDb); library(EnsDb.Hsapiens.v86); library(readr)
   library(dplyr); library(tidyr); library(ggplot2)
 })
 
+# Tissue key (e.g. heart_rv) and whether to stop after the QC metrics
 args <- commandArgs(trailingOnly = TRUE)
 TISSUE_KEY <- args[1]
 METRICS_ONLY <- "--metrics-only" %in% args
@@ -25,10 +27,12 @@ script_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
 # Folder variables (RESULTS_ROOT, DATA_ROOT, ...) from paths.R beside it
 source(file.path(dirname(sub("^--file=", "", script_arg)), "paths.R"))
 source(file.path(dirname(sub("^--file=", "", script_arg)), "09_heart_settings.R"))
+# Settings of this tissue: sample name and QC thresholds
 SETTINGS <- TISSUE_SETTINGS[[TISSUE_KEY]]
 NAME <- SETTINGS$name
 QC <- SETTINGS$qc
 
+# Fragment file, output folders, whole-tissue name, smallest cell type kept, and smallest population used for peak calling
 FRAGMENTS <- file.path(SETTINGS$data_dir, "fragments_atac_barcodes.tsv.gz")
 RESULTS <- RESULTS_ROOT
 PREP_DIR <- file.path(RESULTS, "DATASET_PREP_2026-11-06")
@@ -39,6 +43,7 @@ MIN_CELLS <- 450
 PEAK_CALL_MIN_CELLS <- 100
 # Smallest share of a cluster's cells in its top group for the cluster to take that group
 MIN_MAJORITY <- 0.5
+# Create the output folders
 for (d in c(TISSUE_KEY, "labels", "cells")) dir.create(file.path(PREP_DIR, d), recursive = TRUE, showWarnings = FALSE)
 
 # Matrix Market export of 07_heart_matrix_export.py as a sparse matrix with feature and cell names
@@ -48,6 +53,7 @@ read_export <- function(folder) {
                            readLines(file.path(TISSUE_DIR, folder, "barcodes.tsv.gz")))
   as(counts, "CsparseMatrix")
 }
+# RNA counts and ATAC tile counts of the same cells
 rna_counts <- read_export("rna")
 tile_counts <- read_export("atac_tiles")[, colnames(rna_counts)]
 
@@ -63,6 +69,7 @@ obj[["ATAC"]] <- CreateChromatinAssay(counts = tile_counts, sep = c(":", "-"), g
 
 # QC metrics of every cell, computed once and reused
 metrics_file <- file.path(TISSUE_DIR, paste0(NAME, "_qc_metrics.tsv"))
+# Reuse the saved metrics, else compute and save them
 if (file.exists(metrics_file)) {
   qc_metrics <- read_tsv(metrics_file, show_col_types = FALSE)
   obj$percent.mt <- qc_metrics$percent.mt[match(colnames(obj), qc_metrics$barcode)]
@@ -88,12 +95,15 @@ write_csv(long %>% group_by(metric) %>% summarise(as_tibble(as.list(quantile(val
 p_qc <- ggplot(long, aes(value)) + geom_histogram(bins = 60) + facet_wrap(~ metric, scales = "free") +
   labs(x = NULL, y = "Cells") + theme_bw()
 ggsave(file.path(TISSUE_DIR, paste0(NAME, "_qc_distributions.png")), p_qc, width = 12, height = 7, dpi = 150, bg = "white")
+# With --metrics-only, stop after the metrics
 if (METRICS_ONLY) {
   cat("QC metrics saved:", metrics_file, "\n")
   quit(save = "no", status = 0)
 }
+# Stop if a QC threshold is unset
 if (anyNA(unlist(QC))) stop("Set the QC thresholds of ", TISSUE_KEY, " in 09_heart_settings.R before filtering")
 
+# Keep the cells that pass every QC threshold
 pass <- with(obj@meta.data,
              nFeature_RNA >= QC$min_features_rna & nFeature_RNA <= QC$max_features_rna & percent.mt <= QC$max_percent_mt &
              nCount_RNA >= QC$min_count_rna & nCount_RNA <= QC$max_count_rna & nCount_ATAC >= QC$min_count_atac &
@@ -151,6 +161,7 @@ write_csv(top_genes, file.path(TISSUE_DIR, paste0(NAME, "_cluster_top_genes.csv"
 p_markers <- DotPlot(obj, features = unique(unlist(SETTINGS$markers))) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ggsave(file.path(TISSUE_DIR, paste0(NAME, "_marker_dotplot.png")), p_markers, width = 14, height = 7, dpi = 150, bg = "white")
 
+# Save the source object and the per-cell labels
 source_rds <- file.path(TISSUE_DIR, paste0(NAME, "_source.rds"))
 saveRDS(obj, source_rds)
 labels <- tibble(barcode = colnames(obj), celltype = obj$celltype)
@@ -162,10 +173,12 @@ sizes <- sort(table(labels$celltype[labels$celltype != "Unassigned"]), decreasin
 types <- names(sizes)[sizes >= MIN_CELLS]
 cat("Cell types with >=", MIN_CELLS, "cells after QC:", paste(sprintf("%s (%d)", types, sizes[types]), collapse = ", "), "\n")
 tissue_peaks <- file.path(PROCESSED_DIR, "seurat_obj", TISSUE, "macs2", paste0(TISSUE, "_peaks.rds"))
+# Whole-tissue row: all QC cells, with the cell types used for the gene filter
 rows <- list(tibble(dataset = TISSUE, genome = "hg38", n_cells = as.character(nrow(labels)), source_rds = source_rds,
                     cells_file = "", labels_file = labels_file, raw_mtx = "", raw_features = "", raw_barcodes = "",
                     gene_filter_celltypes = paste(types, collapse = ","),
                     peak_call_min_cells = as.character(PEAK_CALL_MIN_CELLS), peaks_file = ""))
+# One row per cell type, with its barcode file and the whole-tissue peaks
 for (ct in types) {
   context <- paste0(NAME, "_", ct)
   cells_file <- file.path(PREP_DIR, "cells", paste0(context, ".txt"))
@@ -175,6 +188,7 @@ for (ct in types) {
                                      raw_mtx = "", raw_features = "", raw_barcodes = "", gene_filter_celltypes = "",
                                      peak_call_min_cells = "", peaks_file = tissue_peaks)
 }
+# Save and print the manifest
 manifest <- bind_rows(rows)
 write_tsv(manifest, file.path(PREP_DIR, paste0(TISSUE_KEY, "_manifest.tsv")))
 print(as.data.frame(manifest %>% select(dataset, n_cells, gene_filter_celltypes)))

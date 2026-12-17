@@ -1,7 +1,7 @@
-# Step_040.Feature_Extraction_Automated_ATAC_only.R
-# Automated: Gene-Specific Feature Extraction (ATAC-ONLY)
+# Step 04: Gene-Specific Feature Extraction (ATAC-ONLY)
 # Loads all parameters and paths from config.R. No hardcoded logic.
 
+# Load the packages
 suppressPackageStartupMessages({
   library(Seurat)
   library(Signac)
@@ -12,6 +12,7 @@ suppressPackageStartupMessages({
 })
 
 # ---------------- Load Config ----------------
+# Return the folder of this script from the --file= argument, or the current folder
 get_script_dir <- function() {
   args <- commandArgs(trailingOnly = FALSE)
   file_arg <- grep("^--file=", args, value = TRUE)
@@ -47,11 +48,13 @@ shared_r_dir <- shared_r_dir[file.exists(file.path(shared_r_dir, "gene_annotatio
 if (is.na(shared_r_dir)) stop("Could not locate shared/R helpers relative to ", script_dir)
 source(file.path(shared_r_dir, "gene_annotation_utils.R"))
 
+# Load the genome annotation packages named in the config
 if (exists("load_annotation_packages", inherits = TRUE) &&
     is.function(get("load_annotation_packages", inherits = TRUE))) {
   load_annotation_packages()
 }
 
+# Return the EnsDb object: ENSDB_PACKAGE if set, else by SPECIES
 get_ensdb_local <- function() {
   if (exists("ENSDB_PACKAGE", inherits = TRUE)) {
     ensdb_pkg <- get("ENSDB_PACKAGE", inherits = TRUE)
@@ -74,6 +77,7 @@ get_ensdb_local <- function() {
     return(get(ensdb_candidates[[1]], envir = ensdb_ns))
   }
 
+  # Without ENSDB_PACKAGE: human or mouse EnsDb by SPECIES
   if (exists("SPECIES", inherits = TRUE) && identical(get("SPECIES", inherits = TRUE), "human")) {
     if (!requireNamespace("EnsDb.Hsapiens.v86", quietly = TRUE)) {
       stop("Package 'EnsDb.Hsapiens.v86' is required for human annotations.")
@@ -88,6 +92,7 @@ get_ensdb_local <- function() {
 }
 
 # ----------------- Local compatibility helpers -----------------
+# Return an expanded path, or "" when the value is empty
 normalize_optional_path_compat <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -166,6 +171,7 @@ output_dir <- ATAC_FEATURES_OUTPUT_DIR
 # ATAC_RANDOM_GENE_FILE: Path to random gene list
 # ATAC_RANDOM_SEED: Random seed
 
+# Print the folders and create the output folder
 cat("Input directory:", ATAC_FEATURES_INPUT_DIR, "\n")
 cat("Output directory:", ATAC_FEATURES_OUTPUT_DIR, "\n")
 if (!dir.exists(ATAC_FEATURES_OUTPUT_DIR)) {
@@ -173,6 +179,7 @@ if (!dir.exists(ATAC_FEATURES_OUTPUT_DIR)) {
   cat("Created output directory\n")
 }
 
+# Short names for the step parameters
 gene_window_kb <- ATAC_FEATURES_GENE_WINDOW_KB
 min_peaks_per_gene <- ATAC_FEATURES_MIN_PEAKS_PER_GENE
 n_hvg_genes <- ATAC_FEATURES_N_HVG_GENES
@@ -199,6 +206,7 @@ if (exists("INPUT_SEURAT_SPLITS") && nzchar(INPUT_SEURAT_SPLITS) && file.exists(
     "Set INPUT_SEURAT_SPLITS in the config, or provide ATAC_INPUT_SPLIT_DIR/OUTPUT_SPLITS_DIR."
   )
 }
+# Stop if the split object is missing, else read it
 if (!file.exists(seurat_obj_file)) stop(sprintf("Seurat splits RDS not found: %s", seurat_obj_file))
 seurat_obj <- readRDS(seurat_obj_file)
 cat(sprintf("Loaded Seurat object: %d cells, %d peaks\n", ncol(seurat_obj), nrow(seurat_obj[["ATAC"]])))
@@ -209,6 +217,7 @@ smoothed_train <- readRDS(file.path(ATAC_FEATURES_INPUT_DIR, "smoothed_train.rds
 smoothed_val <- readRDS(file.path(ATAC_FEATURES_INPUT_DIR, "smoothed_validation.rds"))
 smoothed_test <- readRDS(file.path(ATAC_FEATURES_INPUT_DIR, "smoothed_test.rds"))
 
+# Print the cells per split
 cat(sprintf("Train: %d cells\n", length(smoothed_train$cells)))
 cat(sprintf("Validation: %d cells\n", length(smoothed_val$cells)))
 cat(sprintf("Test: %d cells\n", length(smoothed_test$cells)))
@@ -223,9 +232,11 @@ if (!exists("RNA_METACELL_DIR")) {
   # Default: assume RNA-only pipeline output is in a parallel directory
   RNA_METACELL_DIR <- gsub("scATAC_only", "scRNA_only", BASE_OUTPUT_DIR)
 }
+# Expand the RNA metacell path and build the k folder name
 RNA_METACELL_DIR <- normalize_optional_path_compat(RNA_METACELL_DIR)
 rna_k_dir <- if (exists("K_NEIGHBORS")) paste0("k", K_NEIGHBORS) else ""
 
+# Candidate RNA metacell folders: the path itself, its k folder, or its pca folder
 input_dir_rna_candidates <- unique(Filter(
   nzchar,
   c(
@@ -235,6 +246,7 @@ input_dir_rna_candidates <- unique(Filter(
   )
 ))
 
+# Return the first candidate folder that holds smoothed_train.rds
 find_existing_rna_metacell_dir <- function(candidate_dirs) {
   for (candidate_dir in candidate_dirs) {
     if (file.exists(file.path(candidate_dir, "smoothed_train.rds"))) {
@@ -244,6 +256,7 @@ find_existing_rna_metacell_dir <- function(candidate_dirs) {
   ""
 }
 
+# Stop if no candidate holds the RNA metacells
 input_dir_rna <- find_existing_rna_metacell_dir(input_dir_rna_candidates)
 if (!nzchar(input_dir_rna)) {
   stop(
@@ -274,6 +287,7 @@ if (!"RNA" %in% names(seurat_obj@assays)) {
   smoothed_val_rna <- readRDS(file.path(input_dir_rna, "smoothed_validation.rds"))
   smoothed_test_rna <- readRDS(file.path(input_dir_rna, "smoothed_test.rds"))
 
+  # Print the cells per split
   cat(sprintf("Train: %d cells\n", length(smoothed_train_rna$cells)))
   cat(sprintf("Validation: %d cells\n", length(smoothed_val_rna$cells)))
   cat(sprintf("Test: %d cells\n", length(smoothed_test_rna$cells)))
@@ -281,6 +295,7 @@ if (!"RNA" %in% names(seurat_obj@assays)) {
   # Train split
   train_cells_in_seurat <- intersect(smoothed_train$cells, smoothed_train_rna$cells)
   
+  # Same cells: take the RNA values in the ATAC cell order
   if (length(train_cells_in_seurat) == length(smoothed_train$cells)) {
     smoothed_train$rna_log1p <- smoothed_train_rna$rna_log1p[, smoothed_train$cells, drop = FALSE]
     cat(sprintf("  Train: Added RNA data for %d cells\n", length(train_cells_in_seurat)))
@@ -346,8 +361,10 @@ if (!"RNA" %in% names(seurat_obj@assays)) {
 
 cat("✓ RNA expression data successfully added to all splits\n")
 
+# Target gene sets to build: HVG, Random_genes or both
 model_gene_set <- if (exists("MODEL_GENE_SET")) MODEL_GENE_SET else "both"
 
+# Return an expanded path, or "" when the value is empty
 normalize_optional_path_local <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -361,6 +378,7 @@ normalize_optional_path_local <- function(path_value) {
   path.expand(path_value)
 }
 
+# Target gene file: a resolved path if set, else the user file, else the auto-generated file
 resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use_gene_set) {
   if (exists(resolved_var, inherits = TRUE)) {
     return(normalize_optional_path_local(get(resolved_var, inherits = TRUE)))
@@ -387,10 +405,12 @@ resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use
   ""
 }
 
+# Which target sets are requested; cancer mode reads its own target files
 use_hvg_targets <- model_gene_set %in% c("HVG", "both")
 use_random_targets <- model_gene_set %in% c("Random_genes", "both")
 cancer_mode <- exists("ANALYSIS_MODE", inherits = TRUE) && identical(ANALYSIS_MODE, "cancer")
 
+# Paths of the HVG and random target gene files
 resolved_hvg_gene_file <- resolve_target_gene_file_local(
   "RESOLVED_HVG_GENE_FILE", "HVG_GENE_FILE", "AUTO_HVG_GENE_FILE", use_hvg_targets
 )
@@ -401,6 +421,7 @@ resolved_random_gene_file <- resolve_target_gene_file_local(
 # ===============Get Gene Annotations=========================
 cat("\n=== Extracting gene annotations ===\n")
 
+# Gene annotation attached to the ATAC assay, if any
 gene_annotation <- tryCatch(
   Annotation(seurat_obj[["ATAC"]]),
   error = function(e) NULL
@@ -409,6 +430,7 @@ gene_annotation <- tryCatch(
 if (!is.null(gene_annotation) && length(gene_annotation) > 0) {
   cat(sprintf("Using annotation attached to ATAC assay: %d entries\n", length(gene_annotation)))
 } else {
+  # Otherwise build it from EnsDb
   ensdb <- get_ensdb_local()
   cat(sprintf("Using EnsDb package: %s\n", if (exists("ENSDB_PACKAGE")) ENSDB_PACKAGE else "auto"))
   gene_annotation <- GetGRangesFromEnsDb(ensdb = ensdb)
@@ -440,6 +462,7 @@ hvg_list <- NULL
 if (use_hvg_targets && exists("ATAC_FEATURES_HVG_GENE_FILE") && nzchar(ATAC_FEATURES_HVG_GENE_FILE)) {
   hvf <- path.expand(ATAC_FEATURES_HVG_GENE_FILE)
   if (file.exists(hvf)) {
+    # Read the HVG targets, drop empty lines and keep the first ATAC_FEATURES_N_HVG_GENES
     hvg_list <- readLines(hvf)
     hvg_list <- hvg_list[nchar(hvg_list) > 0]
     cat(sprintf("Using user-supplied HVG list: %s (%d genes)\n", hvf, length(hvg_list)))
@@ -452,6 +475,7 @@ if (use_hvg_targets && exists("ATAC_FEATURES_HVG_GENE_FILE") && nzchar(ATAC_FEAT
   if (nzchar(resolved_hvg_gene_file)) {
     hvf <- resolved_hvg_gene_file
     if (file.exists(hvf)) {
+      # Read the HVG targets, drop empty lines and keep the first ATAC_FEATURES_N_HVG_GENES
       hvg_list <- readLines(hvf)
       hvg_list <- hvg_list[nchar(hvg_list) > 0]
       cat(sprintf("Using resolved HVG list: %s (%d genes)\n", hvf, length(hvg_list)))
@@ -472,8 +496,10 @@ cat("\n=== Finding top variable ATAC peaks from TRAINING data only ===\n")
 train_cells_for_peaks <- colnames(seurat_obj)[seurat_obj$data_split == "train"]
 seurat_train_peaks <- seurat_obj[, train_cells_for_peaks]
 DefaultAssay(seurat_train_peaks) <- "ATAC"
+# Top accessible peaks on the training cells
 seurat_train_peaks <- FindTopFeatures(seurat_train_peaks, min.cutoff = ATAC_MIN_PEAK_QUANTILE)
 variable_peaks <- VariableFeatures(seurat_train_peaks)
+# Retry with no cutoff if none pass
 if (length(variable_peaks) == 0) {
   cat("FindTopFeatures returned 0 peaks; retrying with no cutoff\n")
   seurat_train_peaks <- FindTopFeatures(seurat_train_peaks, min.cutoff = "q0")
@@ -483,6 +509,7 @@ cat(sprintf("Computed %d variable ATAC peaks from training data\n", length(varia
 
 # ===============Define Target Gene Sets=========================
 cat("\n=== Defining target gene sets ===\n")
+# HVG target set
 gene_sets <- list()
 if (!is.null(hvg_list) && length(hvg_list) > 0) {
   gene_sets$HVG <- hvg_list
@@ -500,7 +527,9 @@ if (use_random_targets && nzchar(resolved_random_gene_file)) {
     stop(sprintf("Resolved random gene file does not exist: %s", rgf))
   }
 }
+# Add the random target set
 if (!is.null(random_genes) && length(random_genes) > 0) gene_sets$Random_genes <- random_genes
+# Cancer mode replaces them with one set per cancer target file, skipping comment lines
 if (cancer_mode) {
   gene_sets <- lapply(ACTIVE_TARGET_GENE_FILES, function(path) {
     genes <- trimws(readLines(path.expand(path), warn = FALSE))
@@ -508,9 +537,11 @@ if (cancer_mode) {
   })
 }
 
+# Print the size of each set
 cat(sprintf("Total gene sets to process: %d\n", length(gene_sets)))
 for (set_name in names(gene_sets)) cat(sprintf("  - %s: %d genes\n", set_name, length(gene_sets[[set_name]])))
 
+# Stop if no target set is available
 if (length(gene_sets) == 0) {
   stop("No target gene sets resolved for ATAC feature extraction. Check MODEL_GENE_SET and the configured target gene files.")
 }
@@ -535,6 +566,7 @@ common_seqlevels <- intersect(seqlevels(peak_ranges), seqlevels(gene_annotation)
 peak_ranges <- keepSeqlevels(peak_ranges, common_seqlevels, pruning.mode = "coarse")
 gene_annotation <- keepSeqlevels(gene_annotation, common_seqlevels, pruning.mode = "coarse")
 
+# Print the number of peaks
 cat(sprintf("Total ATAC peaks: %d\n", length(peak_ranges)))
 
 # Verify peak ranges have correct format
@@ -545,6 +577,7 @@ print(head(peak_ranges, 5))
 # Build per-target genomic metadata used by the PyTorch exports
 # (feature_metadata.csv). TSS is strand-aware: start for +/unknown, end for -.
 build_target_gene_metadata <- function(gene_name, gene_annotation_set, gene_windows, gene_window_kb) {
+  # Annotation row of the gene; NA fields when it is absent
   gene_idx <- match(gene_name, gene_annotation_set$gene_name)
   if (is.na(gene_idx)) {
     warning(sprintf("No target gene annotation row found for %s", gene_name))
@@ -555,13 +588,16 @@ build_target_gene_metadata <- function(gene_name, gene_annotation_set, gene_wind
       gene_window_kb = gene_window_kb
     ))
   }
+  # Gene range and its window
   gene_row <- gene_annotation_set[gene_idx]
   window_idx <- match(gene_name, names(gene_windows))
   gene_window <- if (!is.na(window_idx)) gene_windows[window_idx] else gene_windows[0]
 
+  # TSS from the strand
   target_strand <- as.character(strand(gene_row))[1]
   target_tss <- if (identical(target_strand, "-")) end(gene_row)[1] else start(gene_row)[1]
 
+  # Return the target metadata
   list(
     target_gene = gene_name,
     target_chr = as.character(seqnames(gene_row))[1],
@@ -576,6 +612,7 @@ build_target_gene_metadata <- function(gene_name, gene_annotation_set, gene_wind
 }
 
 # ===============Process Each Gene Set=========================
+# Print the gene set banner
 cat("\n", paste(rep("=", 70), collapse = ""), "\n")
 cat("=== PROCESSING GENE SETS (ATAC-ONLY) ===\n")
 cat(paste(rep("=", 70), collapse = ""), "\n")
@@ -585,6 +622,7 @@ for (set_name in names(gene_sets)) {
               set_name, length(gene_sets[[set_name]])))
   cat(paste(rep("-", 70), collapse = ""), "\n")
   
+  # Target genes of this set
   target_genes <- gene_sets[[set_name]]
   
   # Create output directory for this gene set
@@ -649,6 +687,7 @@ for (set_name in names(gene_sets)) {
   # Restrict to variable peaks only
   cat("\nUsing Variable Peaks...\n")
   gene_to_peak_names <- lapply(gene_to_peak_names, intersect, variable_peaks)
+  # Print the number of peaks per gene
   n_peaks_per_gene <- sapply(gene_to_peak_names, length)
   cat(sprintf("  Median: %.0f\n", median(n_peaks_per_gene)))
   cat(sprintf("  Min: %d\n", min(n_peaks_per_gene)))
@@ -666,6 +705,7 @@ for (set_name in names(gene_sets)) {
   
   # Function to extract peak features for a specific gene and split (by PEAK NAME)
   extract_gene_peak_features <- function(gene_name, gene_peak_names, smoothed_data) {
+    # Peaks of this gene present in the split; NULL if none
     all_peak_names <- rownames(smoothed_data$atac_log1p)
     avail <- intersect(gene_peak_names, all_peak_names)
     if (length(avail) == 0) return(NULL)
@@ -696,6 +736,7 @@ for (set_name in names(gene_sets)) {
   cat("\nExtracting features for all genes and splits...\n")
   cat("This may take a few minutes...\n\n")
   
+  # Features per gene
   gene_features <- list()
   
   # Progress tracking
@@ -711,6 +752,7 @@ for (set_name in names(gene_sets)) {
       cat(sprintf("  [%d/%d] %.1f%% complete\r", i, n_genes, 100 * i / n_genes))
     }
     
+    # Target gene coordinates and window, for the exports
     target_gene_metadata <- build_target_gene_metadata(
       gene_name = gene_name,
       gene_annotation_set = gene_annotation_set,
@@ -763,6 +805,7 @@ for (set_name in names(gene_sets)) {
           cells = smoothed_test$cells
         )
       )
+    # Report a failed gene and continue
     }, error = function(e) {
       cat(sprintf("\nWarning: Failed to extract features for gene %s: %s\n", 
                   gene_name, e$message))
@@ -781,6 +824,7 @@ for (set_name in names(gene_sets)) {
   
   # Summary statistics
   if (length(gene_features) > 0) {
+    # Print the median and range of peaks per gene
     n_peaks_per_gene <- sapply(gene_features, function(x) x$n_peaks)
     
     cat(sprintf("\nPeaks per gene:\n"))
@@ -809,6 +853,7 @@ for (set_name in names(gene_sets)) {
   
   # Also save metadata for quick reference
   if (length(gene_features) > 0) {
+    # One row per gene: peak count and cells per split
     feature_metadata <- data.frame(
       gene_name = names(gene_features),
       n_peaks = sapply(gene_features, function(x) x$n_peaks),
@@ -855,12 +900,14 @@ for (set_name in names(gene_sets)) {
 }  # End of gene set loop
 
 # ===============Final Summary=========================
+# Print the completion banner
 cat("\n", paste(rep("=", 70), collapse = ""), "\n")
 cat("=== Step 040 Complete (ATAC-ONLY) ===\n")
 cat(paste(rep("=", 70), collapse = ""), "\n\n")
 
 cat(sprintf("Gene-specific ATAC peak features extracted successfully\n\n"))
 
+# Print the genes processed per set
 cat("Summary by gene set:\n")
 for (set_name in names(gene_sets)) {
   set_output_dir <- file.path(output_dir, set_name)
@@ -872,6 +919,7 @@ for (set_name in names(gene_sets)) {
   }
 }
 
+# Print the key parameters
 cat("\nKey parameters:\n")
 cat(sprintf("  - Feature type: ATAC peaks only\n"))
 cat(sprintf("  - Gene window: ±%d kb from TSS\n", gene_window_kb))
@@ -881,6 +929,7 @@ cat(sprintf("  - Total train cells: %d\n", length(smoothed_train$cells)))
 cat(sprintf("  - Total validation cells: %d\n", length(smoothed_val$cells)))
 cat(sprintf("  - Total test cells: %d\n", length(smoothed_test$cells)))
 
+# Print how leakage is avoided
 cat("\nData leakage prevention:\n")
 cat("  ✓ HVGs computed from TRAINING data only (2000 genes)\n")
 cat("  ✓ Variable ATAC peaks computed from TRAINING data only\n")
@@ -888,6 +937,7 @@ cat("  ✓ Target genes selected from training-derived HVGs\n")
 cat("  ✓ Feature selection does NOT use validation/test information\n")
 cat("      (Gene-specific approach uses all peaks within ±%dkb window)\n", gene_window_kb)
 
+# Print the output files per set
 cat("\nOutput structure:\n")
 for (set_name in names(gene_sets)) {
   cat(sprintf("  %s/\n", set_name))
@@ -896,6 +946,7 @@ for (set_name in names(gene_sets)) {
   cat("    - feature_extraction_params.rds (extraction parameters)\n")
 }
 
+# Print the structure of the saved RDS
 cat("\nData structure in each RDS file:\n")
 cat("  gene_features is a named list where each element contains:\n")
 cat("    $gene_name         : Gene symbol\n")
@@ -909,6 +960,7 @@ cat("    $validation$y      : Validation targets\n")
 cat("    $test$X            : Test features\n")
 cat("    $test$y            : Test targets\n")
 
+# Print the notes
 cat("\nIMPORTANT NOTES:\n")
 cat("  ✓ Each gene has gene-specific ATAC peak features only (no HVG expression)\n")
 cat("  ✓ Peaks are within ±%dkb window around gene TSS\n", gene_window_kb)
@@ -916,4 +968,5 @@ cat("  ✓ All feature matrices are in (cells × features) format ready for mode
 cat("  ✓ HVGs computed from TRAINING data only (Nov 11, 2025 fix)\n")
 cat("  ✓ No information from validation/test used in target gene selection\n")
 
+# Point to the next step
 cat("\nNext: Run 05_linear_tree_models.R \n")
