@@ -4,7 +4,9 @@
 # Usage: bash 01_make_configs.sh [--dry-run]
 #        MANIFEST=/path/to/bmmc_manifest.tsv bash 01_make_configs.sh   (another manifest)
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Run folder, manifest and --dry-run
 S=${SCMP_RUNS_ROOT}
 MANIFEST="${MANIFEST:-${SCMP_RESULTS_ROOT}/DATASET_PREP_2026-10-19/dataset_manifest.tsv}"
 DRY_RUN=false

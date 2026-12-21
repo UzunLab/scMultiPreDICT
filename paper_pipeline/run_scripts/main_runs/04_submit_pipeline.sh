@@ -5,7 +5,9 @@
 # Usage: bash 04_submit_pipeline.sh splits|models [--dry-run]
 #        MANIFEST=/path/to/bmmc_manifest.tsv bash 04_submit_pipeline.sh splits   (another manifest)
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Code checkout, run folder, manifest, phase and --dry-run
 REPO=${SCMP_REPO}
 S=${SCMP_RUNS_ROOT}
 MANIFEST="${MANIFEST:-${SCMP_RESULTS_ROOT}/DATASET_PREP_2026-10-19/dataset_manifest.tsv}"
@@ -18,6 +20,7 @@ cd "$REPO"
 
 case "$PHASE" in
     splits)
+        # Combined step 2 only
         bash combined/submit_datasets.sh --settings "$S/scRNA_scATAC/jobs/settings/combined_submit_settings.sh" \
             --datasets "$DATASETS" --start-step 2 --stop-step 2 "${EXTRA[@]}"
         ;;

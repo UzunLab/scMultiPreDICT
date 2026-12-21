@@ -254,6 +254,7 @@ MODEL_GENE_SET <- "both"         # Options: "HVG", "Random_genes", "both"
 # - explicit user-provided paths take priority
 # - missing paths fall back to auto-generated files in OUTPUT_TARGET_GENES_DIR
 # - Step 02 runs 02b automatically only when a required list is missing
+# Trimmed, expanded path, or "" if empty
 normalize_optional_path <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -267,10 +268,12 @@ normalize_optional_path <- function(path_value) {
   path.expand(path_value)
 }
 
+# TRUE if the gene set is HVG, Random_genes or both
 target_gene_set_requested <- function(set_name, model_gene_set = MODEL_GENE_SET) {
   model_gene_set %in% c("both", set_name)
 }
 
+# Target gene file: the user's file if given, else the auto-generated file
 resolve_target_gene_file <- function(user_path, auto_path, use_gene_set = TRUE) {
   user_path <- normalize_optional_path(user_path)
   auto_path <- normalize_optional_path(auto_path)
@@ -286,14 +289,17 @@ resolve_target_gene_file <- function(user_path, auto_path, use_gene_set = TRUE) 
   ""
 }
 
+# Which target sets are used
 USE_HVG_TARGETS <- target_gene_set_requested("HVG")
 USE_RANDOM_TARGETS <- target_gene_set_requested("Random_genes")
 
+# User-given and auto-generated target gene files
 HVG_GENE_FILE_USER <- normalize_optional_path(HVG_GENE_FILE)
 RANDOM_GENE_FILE_USER <- normalize_optional_path(RANDOM_GENE_FILE)
 AUTO_HVG_GENE_FILE <- normalize_optional_path(AUTO_HVG_GENE_FILE)
 AUTO_RANDOM_GENE_FILE <- normalize_optional_path(AUTO_RANDOM_GENE_FILE)
 
+# Target gene files used by the pipeline
 RESOLVED_HVG_GENE_FILE <- resolve_target_gene_file(
   HVG_GENE_FILE_USER,
   AUTO_HVG_GENE_FILE,
@@ -305,13 +311,16 @@ RESOLVED_RANDOM_GENE_FILE <- resolve_target_gene_file(
   use_gene_set = USE_RANDOM_TARGETS
 )
 
+# Run 02b if a used target set has no user-given file
 RUN_TARGET_GENE_SELECTION <- (USE_HVG_TARGETS && !nzchar(HVG_GENE_FILE_USER)) ||
   (USE_RANDOM_TARGETS && !nzchar(RANDOM_GENE_FILE_USER))
 
+# Analysis mode: standard or cancer
 ANALYSIS_MODE <- tolower(trimws(ANALYSIS_MODE))
 if (!ANALYSIS_MODE %in% c("standard", "cancer")) {
   stop("ANALYSIS_MODE must be 'standard' or 'cancer'.")
 }
+# Cancer mode: one user-given target list replaces the HVG and random sets
 if (ANALYSIS_MODE == "cancer") {
   CANCER_TARGET_GENE_FILE <- normalize_optional_path(CANCER_TARGET_GENE_FILE)
   CANCER_TARGET_SET_NAME <- gsub("[^A-Za-z0-9_.-]", "_", trimws(CANCER_TARGET_SET_NAME))
@@ -322,6 +331,7 @@ if (ANALYSIS_MODE == "cancer") {
   ACTIVE_TARGET_GENE_FILES <- setNames(list(CANCER_TARGET_GENE_FILE), CANCER_TARGET_SET_NAME)
   MODEL_GENE_SET <- CANCER_TARGET_SET_NAME
   RUN_TARGET_GENE_SELECTION <- FALSE
+# Standard mode: the HVG and/or random target files
 } else {
   ACTIVE_TARGET_GENE_FILES <- list()
   if (USE_HVG_TARGETS) ACTIVE_TARGET_GENE_FILES$HVG <- RESOLVED_HVG_GENE_FILE
@@ -463,6 +473,7 @@ SLURM_RESOURCES <- list(
 
 #' Create all output directories
 create_output_directories <- function() {
+  # Output folders used by the pipeline
   dirs <- c(
     OUTPUT_SEURAT_DIR,
     OUTPUT_SPLITS_DIR,
@@ -475,6 +486,7 @@ create_output_directories <- function() {
     OUTPUT_FIGURES_DIR
   )
   
+  # Make each folder that does not exist
   for (dir in dirs) {
     dir <- path.expand(dir)
     if (!dir.exists(dir)) {
@@ -487,6 +499,7 @@ create_output_directories <- function() {
 #' Print all configured output directories
 #' Useful for verifying paths before running pipeline
 print_output_directories <- function() {
+  # Print the sample, method and each output folder
   cat("\n")
   cat("=" , rep("=", 70), "\n", sep = "")
   cat("OUTPUT DIRECTORY CONFIGURATION\n")
@@ -513,6 +526,7 @@ print_output_directories <- function() {
 }
 
 #' Load appropriate annotation packages
+# Load the EnsDb and BSgenome packages for the species
 load_annotation_packages <- function() {
   if (SPECIES == "mouse") {
     suppressPackageStartupMessages({
@@ -528,6 +542,7 @@ load_annotation_packages <- function() {
 }
 
 #' Get EnsDb object based on species
+# EnsDb annotation for the species
 get_ensdb <- function() {
   if (SPECIES == "mouse") {
     return(EnsDb.Mmusculus.v79::EnsDb.Mmusculus.v79)
@@ -538,6 +553,7 @@ get_ensdb <- function() {
 
 #' Print configuration summary
 print_config <- function() {
+  # Print the main settings
   cat("\n")
   cat("=", rep("=", 70), "\n", sep = "")
   cat("PIPELINE CONFIGURATION\n")
@@ -572,6 +588,7 @@ print_config <- function() {
 
 #' Validate configuration
 validate_config <- function() {
+  # Collected error messages
   errors <- c()
   
   # Check split proportions
@@ -598,6 +615,7 @@ validate_config <- function() {
     errors <- c(errors, paste("INPUT_FRAGMENTS not found:", INPUT_FRAGMENTS))
   }
 
+  # Check user-given target gene files exist
   if (nzchar(HVG_GENE_FILE_USER) && !file.exists(HVG_GENE_FILE_USER)) {
     errors <- c(errors, paste("HVG_GENE_FILE not found:", HVG_GENE_FILE_USER))
   }
@@ -605,6 +623,7 @@ validate_config <- function() {
     errors <- c(errors, paste("RANDOM_GENE_FILE not found:", RANDOM_GENE_FILE_USER))
   }
   
+  # Print errors and stop if any
   if (length(errors) > 0) {
     cat("Configuration errors:\n")
     for (err in errors) {
@@ -731,6 +750,7 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
   }
 
   # Run script — use absolute path via REPO_DIR so the job works from any working directory
+  # Absolute script path under REPO_DIR and the run command
   repo_dir <- normalizePath(path.expand(REPO_DIR), mustWork = FALSE)
   if (is_python) {
     script_path <- file.path(repo_dir, "combined", "python", script_name)
@@ -740,6 +760,7 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
     run_cmd <- sprintf("Rscript \"%s\" %s", script_path, extra_args)
   }
   
+  # Run the script and print the completion time
   sbatch_lines <- c(sbatch_lines,
     "# Run the script",
     run_cmd,
@@ -750,10 +771,12 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
     "echo \"Exit code: $?\""
   )
   
+  # Write the sbatch file
   # Write to file
   sbatch_filename <- file.path(output_dir, sprintf("%s_%s.sbatch", step_name, SAMPLE_NAME))
   writeLines(sbatch_lines, sbatch_filename)
   
+  # Print the file name and resources
   cat(sprintf("Generated: %s\n", sbatch_filename))
   cat(sprintf("  Resources: %d CPUs, %dG RAM, %s time\n", res$cpus, res$mem_gb, time_str))
   
@@ -765,6 +788,7 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
 #' @param gene_set Which gene set to use: "HVG" or "Random_genes"
 #' @param output_dir Directory to write sbatch files to (default: SLURM_JOBS_DIR from config)
 generate_all_sbatch <- function(output_dir = NULL) {
+  # Default output folder from the config
   if (is.null(output_dir)) {
     output_dir <- path.expand(SLURM_JOBS_DIR)
   }
@@ -819,7 +843,9 @@ generate_all_sbatch <- function(output_dir = NULL) {
 # always shared across runs of the same dataset regardless of parameters.
 # ============================================================================
 
+# Metacell folder name
 METACELL_PARAM_DIR <- paste0("k", K_NEIGHBORS)
+# RNA predictor folder name for the chosen predictor mode
 RNA_PREDICTOR_MODE <- tolower(trimws(RNA_PREDICTOR_MODE))
 RNA_PREDICTOR_PARAM_DIR <- switch(
   RNA_PREDICTOR_MODE,
@@ -828,7 +854,9 @@ RNA_PREDICTOR_PARAM_DIR <- switch(
   "provided" = "provided_rna_predictors",
   stop("Unsupported RNA_PREDICTOR_MODE: ", RNA_PREDICTOR_MODE)
 )
+# Feature folder name
 FEATURE_PARAM_DIR <- paste0("w", GENE_WINDOW_KB, "kb_", RNA_PREDICTOR_PARAM_DIR)
+# Add a target-specific subfolder if target-specific metacells are used
 DIMRED_OUTPUT_DIR  <- if (exists("TARGET_SPECIFIC_METACELLS", inherits = TRUE) &&
                           isTRUE(TARGET_SPECIFIC_METACELLS)) {
   file.path(DIMRED_METHOD_SUFFIX, "target-specific")
@@ -836,6 +864,7 @@ DIMRED_OUTPUT_DIR  <- if (exists("TARGET_SPECIFIC_METACELLS", inherits = TRUE) &
   DIMRED_METHOD_SUFFIX
 }
 
+# Output folders that include the parameter folders
 OUTPUT_METACELLS_DIR     <- file.path(BASE_OUTPUT_DIR,  "metacells",
                               SAMPLE_NAME, DIMRED_OUTPUT_DIR, METACELL_PARAM_DIR)
 

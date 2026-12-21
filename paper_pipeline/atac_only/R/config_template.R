@@ -55,6 +55,7 @@ OUTPUT_FEATURES_DIR <- file.path(BASE_OUTPUT_DIR, "features_extracted", SAMPLE_N
 # ============================================================================
 SPECIES <- "mouse"  # or "human"
 
+# Genome build and annotation packages for the species
 if (SPECIES == "mouse") {
   GENOME <- "mm10"
   ENSDB_PACKAGE <- "EnsDb.Mmusculus.v79"
@@ -72,6 +73,7 @@ if (SPECIES == "human") {
 # Option: "LSI"
 DIM_REDUCTION_METHOD <- "LSI"
 
+# Folder name of the reduction method
 DIMRED_METHOD_SUFFIX <- switch(
   DIM_REDUCTION_METHOD,
   "LSI" = "lsi",
@@ -85,6 +87,7 @@ OUTPUT_FEATURES_DIR <- file.path(BASE_OUTPUT_DIR, "features_extracted", SAMPLE_N
 # ============================================================================
 # SECTION 6: METACELL/KNN SMOOTHING PARAMETERS
 # ============================================================================
+# LSI components, neighbors per cell and seed of the smoothing step
 LSI_DIMS <- 30
 K_NEIGHBORS <- 20
 SEED_METACELL <- 2025
@@ -100,6 +103,7 @@ RANDOM_GENE_FILE <- ""
 CANCER_TARGET_GENE_FILE <- ""
 CANCER_TARGET_SET_NAME <- "Cancer_targets"
 
+# Size of the HVG and random target lists; used in the auto-generated file names
 N_HVG_GENES <- 100
 N_RANDOM_TARGET_GENES <- 100
 
@@ -109,6 +113,7 @@ AUTO_RANDOM_GENE_FILE <- file.path(INPUT_TARGET_GENES_DIR, sprintf("target_genes
 # Which gene sets to analyze
 MODEL_GENE_SET <- "both"  # Options: "HVG", "Random_genes", "both"
 
+# Trimmed, expanded path, or "" if empty
 normalize_optional_path <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -122,10 +127,12 @@ normalize_optional_path <- function(path_value) {
   path.expand(path_value)
 }
 
+# TRUE if the gene set is HVG, Random_genes or both
 target_gene_set_requested <- function(set_name, model_gene_set = MODEL_GENE_SET) {
   model_gene_set %in% c("both", set_name)
 }
 
+# Target gene file: the user's file if given, else the auto-generated file
 resolve_target_gene_file <- function(user_path, auto_path, use_gene_set = TRUE) {
   user_path <- normalize_optional_path(user_path)
   auto_path <- normalize_optional_path(auto_path)
@@ -141,14 +148,17 @@ resolve_target_gene_file <- function(user_path, auto_path, use_gene_set = TRUE) 
   ""
 }
 
+# Which target sets are used
 USE_HVG_TARGETS <- target_gene_set_requested("HVG")
 USE_RANDOM_TARGETS <- target_gene_set_requested("Random_genes")
 
+# User-given and auto-generated target gene files
 HVG_GENE_FILE_USER <- normalize_optional_path(HVG_GENE_FILE)
 RANDOM_GENE_FILE_USER <- normalize_optional_path(RANDOM_GENE_FILE)
 AUTO_HVG_GENE_FILE <- normalize_optional_path(AUTO_HVG_GENE_FILE)
 AUTO_RANDOM_GENE_FILE <- normalize_optional_path(AUTO_RANDOM_GENE_FILE)
 
+# Target gene files used by the pipeline
 RESOLVED_HVG_GENE_FILE <- resolve_target_gene_file(
   HVG_GENE_FILE_USER,
   AUTO_HVG_GENE_FILE,
@@ -160,8 +170,10 @@ RESOLVED_RANDOM_GENE_FILE <- resolve_target_gene_file(
   use_gene_set = USE_RANDOM_TARGETS
 )
 
+# Analysis mode: standard or cancer
 ANALYSIS_MODE <- tolower(trimws(ANALYSIS_MODE))
 if (!ANALYSIS_MODE %in% c("standard", "cancer")) stop("ANALYSIS_MODE must be 'standard' or 'cancer'.")
+# Cancer mode: one user-given target list replaces the HVG and random sets
 if (ANALYSIS_MODE == "cancer") {
   CANCER_TARGET_GENE_FILE <- normalize_optional_path(CANCER_TARGET_GENE_FILE)
   CANCER_TARGET_SET_NAME <- gsub("[^A-Za-z0-9_.-]", "_", trimws(CANCER_TARGET_SET_NAME))
@@ -171,6 +183,7 @@ if (ANALYSIS_MODE == "cancer") {
   ACTIVE_TARGET_GENE_FILES <- setNames(list(CANCER_TARGET_GENE_FILE), CANCER_TARGET_SET_NAME)
   MODEL_GENE_SET <- CANCER_TARGET_SET_NAME
 } else {
+  # Standard mode: the HVG and/or random target files
   ACTIVE_TARGET_GENE_FILES <- list()
   if (USE_HVG_TARGETS) ACTIVE_TARGET_GENE_FILES$HVG <- RESOLVED_HVG_GENE_FILE
   if (USE_RANDOM_TARGETS) ACTIVE_TARGET_GENE_FILES$Random_genes <- RESOLVED_RANDOM_GENE_FILE
@@ -195,6 +208,7 @@ RF_N_TREES <- 500
 #   "lambda.1se" = largest lambda within 1 SE of the minimum CV error
 #   "lambda.min" = lambda with the minimum CV error
 GLMNET_LAMBDA <- "lambda.min"
+# Folder name of the linear and tree model settings, and the ATAC feature arm
 LINEAR_MODEL_PARAM_DIR <- paste0("rf", RF_N_TREES, "_seed", SEED_MODEL)
 ATAC_FEATURE_APPROACH_LABEL <- "peak_approach"
 SAVE_TRAINED_MODELS <- TRUE  # Set FALSE to skip saving the validation-best fitted model object
@@ -250,6 +264,7 @@ CONDA_ENV_NAME <- "your_conda_env"
 # ============================================================================
 # SECTION 10: COMPUTATIONAL RESOURCES & SLURM SETTINGS
 # ============================================================================
+# Cores, and the maximum cores for model training
 N_CORES <- 4
 MAX_CORES_TRAINING <- 32
 
@@ -257,9 +272,11 @@ MAX_CORES_TRAINING <- 32
 GENES_PER_BATCH <- 20            # Number of genes to process per batch (prevents resource overload)
 RF_NUM_THREADS <- 1              # Threads per Random Forest model (1 = single-threaded, safer for gene-level parallelism)
 
+# Conda environments for R and Python
 CONDA_ENV_R <- "r-bioc-43"
 CONDA_ENV_PYTHON <- "python_env"
 
+# Slurm partition and resources per step
 SLURM_PARTITION <- "compute"
 
 SLURM_RESOURCES <- list(
@@ -269,6 +286,7 @@ SLURM_RESOURCES <- list(
   step_060 = list(cpus = 16, mem_gb = 200, time_hours = 24, job_name = "model_nn")
 )
 
+# Folder for Slurm logs
 SLURM_LOG_DIR <- "~/scATAC_only/jobs/logs"
 
 # ============================================================================
@@ -276,6 +294,7 @@ SLURM_LOG_DIR <- "~/scATAC_only/jobs/logs"
 # ============================================================================
 BASE_RESULTS_DIR <- "~/scMultiPreDICT_output/atac_only/results/"
 
+# Folder name of the neural network depth
 NN_ARCH_LABEL <- switch(
   as.character(NN_N_HIDDEN_LAYERS),
   "1" = "One_hidden_layer",
@@ -284,6 +303,7 @@ NN_ARCH_LABEL <- switch(
   paste0(NN_N_HIDDEN_LAYERS, "_hidden_layer")
 )
 
+# Model and figure output folders; redefined below with the parameter folders
 OUTPUT_MODELS_LINEAR_DIR <- file.path(BASE_RESULTS_DIR, "models/LINEAR_AND_TREE_BASED", SAMPLE_NAME, DIMRED_METHOD_SUFFIX, LINEAR_MODEL_PARAM_DIR, ATAC_FEATURE_APPROACH_LABEL)
 OUTPUT_MODELS_NN_DIR <- file.path(BASE_RESULTS_DIR, "models/NEURAL_NETWORKS", SAMPLE_NAME, DIMRED_METHOD_SUFFIX, NN_ARCH_LABEL, ATAC_FEATURE_APPROACH_LABEL)
 OUTPUT_FIGURES_DIR <- file.path(BASE_RESULTS_DIR, "figures", SAMPLE_NAME, DIMRED_METHOD_SUFFIX)
@@ -292,6 +312,7 @@ OUTPUT_FIGURES_DIR <- file.path(BASE_RESULTS_DIR, "figures", SAMPLE_NAME, DIMRED
 # HELPER FUNCTIONS
 # ============================================================================
 
+# Make each output folder that does not exist
 create_output_directories <- function() {
   dirs <- c(
     OUTPUT_METACELLS_DIR,
@@ -334,6 +355,7 @@ print_output_directories <- function() {
   cat("=", rep("=", 70), "\n\n", sep = "")
 }
 
+# Load the EnsDb and BSgenome packages for the species
 load_annotation_packages <- function() {
   if (SPECIES == "mouse") {
     suppressPackageStartupMessages({
@@ -348,6 +370,7 @@ load_annotation_packages <- function() {
   }
 }
 
+# Print the main settings
 print_config <- function() {
   cat("\n=======================================================================\n")
   cat("ATAC-ONLY PIPELINE CONFIGURATION\n")
@@ -361,7 +384,9 @@ print_config <- function() {
 }
 
 validate_config <- function() {
+  # Collected error messages
   errors <- c()
+  # Check the split object and the user-given target gene files exist
   if (!file.exists(path.expand(INPUT_SEURAT_SPLITS))) {
     errors <- c(errors, paste("INPUT_SEURAT_SPLITS not found:", INPUT_SEURAT_SPLITS))
   }
@@ -371,6 +396,7 @@ validate_config <- function() {
   if (nzchar(RANDOM_GENE_FILE_USER) && !file.exists(RANDOM_GENE_FILE_USER)) {
     errors <- c(errors, paste("RANDOM_GENE_FILE not found:", RANDOM_GENE_FILE_USER))
   }
+  # Print errors and stop if any
   if (length(errors) > 0) {
     cat("Configuration errors:\n")
     for (err in errors) cat("  ERROR:", err, "\n")
@@ -392,9 +418,11 @@ validate_config <- function() {
 #   models/.../{SAMPLE}/{METHOD}/k{K}/w{W}kb/rf{TREES}_seed{SEED}/{ATAC_FEATURE_APPROACH}/
 # ============================================================================
 
+# Metacell and feature folder names
 METACELL_PARAM_DIR <- paste0("k", K_NEIGHBORS)
 FEATURE_PARAM_DIR  <- paste0("w", GENE_WINDOW_KB, "kb")
 
+# Output folders that include the parameter folders
 OUTPUT_METACELLS_DIR     <- file.path(BASE_OUTPUT_DIR,  "metacells",
                               SAMPLE_NAME, DIMRED_METHOD_SUFFIX, METACELL_PARAM_DIR)
 
@@ -415,6 +443,7 @@ OUTPUT_FIGURES_DIR       <- file.path(BASE_RESULTS_DIR, "figures",
 # ============================================================================
 # AUTO-LOAD MESSAGE
 # ============================================================================
+# Print the loaded settings
 cat("\n[CONFIG] Loaded ATAC-only configuration for sample:", SAMPLE_NAME, "\n")
 cat("[CONFIG] Species:", SPECIES, "| Genome:", GENOME, "\n")
 cat("[CONFIG] k =", K_NEIGHBORS, "| window =", GENE_WINDOW_KB, "kb\n")
@@ -425,30 +454,37 @@ cat("[CONFIG] Features  :", OUTPUT_FEATURES_DIR, "\n\n")
 # SBATCH GENERATION (RNA-config style)
 # ============================================================================
 
+# Write an sbatch file for one step
 generate_sbatch <- function(step_name, script_name, output_dir = ".",
                             conda_env = NULL, extra_args = "",
                             array_range = NULL, is_python = FALSE) {
 
+  # Resources of the step; stop if the step is unknown
   if (!step_name %in% names(SLURM_RESOURCES)) {
     stop(sprintf("Unknown step: %s. Available: %s",
                  step_name, paste(names(SLURM_RESOURCES), collapse = ", ")))
   }
   res <- SLURM_RESOURCES[[step_name]]
 
+  # Default conda environment: Python or R
   if (is.null(conda_env)) {
     conda_env <- if (is_python) CONDA_ENV_PYTHON else CONDA_ENV_R
   }
 
+  # Wall time as HH:MM:00
   hours <- floor(res$time_hours)
   minutes <- round((res$time_hours - hours) * 60)
   time_str <- sprintf("%02d:%02d:00", hours, minutes)
 
+  # Log folder of the step
   log_dir <- file.path(path.expand(SLURM_LOG_DIR), res$job_name)
   if (!dir.exists(log_dir)) dir.create(log_dir, recursive = TRUE)
 
+  # GPU request when set for the step
   use_gpu <- !is.null(res$gpu) && isTRUE(res$gpu)
   gpu_count <- if (!is.null(res$gpu_count)) res$gpu_count else 1
 
+  # Slurm header lines
   sbatch_lines <- c(
     "#!/bin/bash",
     sprintf("#SBATCH --job-name=%s_%s", res$job_name, SAMPLE_NAME),
@@ -462,11 +498,14 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
     sprintf("#SBATCH --mem=%dG", res$mem_gb)
   )
 
+  # Add the GPU and array options when used
   if (use_gpu) sbatch_lines <- c(sbatch_lines, sprintf("#SBATCH --gres=gpu:%d", gpu_count))
   if (!is.null(array_range)) sbatch_lines <- c(sbatch_lines, sprintf("#SBATCH --array=%s", array_range))
 
+  # Stop the job on the first error
   sbatch_lines <- c(sbatch_lines, "", "set -euo pipefail", "")
 
+  # Activate the conda environment
   sbatch_lines <- c(sbatch_lines,
     "# Initialize and activate conda environment",
     "source ~/miniconda3/etc/profile.d/conda.sh",
@@ -474,6 +513,7 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
     ""
   )
 
+  # Use the conda R library for R scripts
   if (!is_python) {
     sbatch_lines <- c(sbatch_lines,
       "# Set R library paths (conda R)",
@@ -484,12 +524,14 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
     )
   }
 
+  # Command that runs the script
   run_cmd <- if (is_python) {
     sprintf("python %s %s", script_name, extra_args)
   } else {
     sprintf("Rscript %s %s", script_name, extra_args)
   }
 
+  # Run the script and print the completion time
   sbatch_lines <- c(sbatch_lines,
     "# Run the script",
     run_cmd,
@@ -498,15 +540,18 @@ generate_sbatch <- function(step_name, script_name, output_dir = ".",
     "echo \"Exit code: $?\""
   )
 
+  # Write the sbatch file
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
   sbatch_filename <- file.path(output_dir, sprintf("%s_%s.sbatch", step_name, SAMPLE_NAME))
   writeLines(sbatch_lines, sbatch_filename)
 
+  # Print the file name and resources
   cat(sprintf("Generated: %s\n", sbatch_filename))
   cat(sprintf("  Resources: %d CPUs, %dG RAM, %s time\n", res$cpus, res$mem_gb, time_str))
   invisible(sbatch_filename)
 }
 
+# Write the sbatch files of steps 03-06 and print the submission order
 generate_all_sbatch <- function(output_dir = ".") {
   cat("\n=== Generating SLURM sbatch files (scATAC-only) ===\n\n")
 

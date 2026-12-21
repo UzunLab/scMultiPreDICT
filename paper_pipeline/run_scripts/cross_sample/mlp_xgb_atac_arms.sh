@@ -15,10 +15,13 @@
 # Usage: [MODELS="xgb"] [XPART=dense XMEM=500G XTIME=36:00:00] [MPART=dense MEM=500G TIME=48:00:00] [CHUNK_SIZE=100]
 #        bash mlp_xgb_atac_arms.sh <atac|combined> <sample A> <sample B> [--submit]   (dry run without --submit)
 # ============================================================================
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Arm, sample pair, optional --submit and models to run
 ARM=${1:?atac or combined}; A=${2:?sample A}; B=${3:?sample B}; SUBMIT=${4:-}
 MODELS=${MODELS:-xgb mlp}
 has() { [[ " $MODELS " == *" $1 "* ]]; }
+# Code checkout, results and snapshot folders, figures folder, and the R and Python environments
 C=${SCMP_REPO}
 T=${SCMP_RESULTS_ROOT}/TARGETS1000_2026-10-22
 SNAP=${SCMP_SNAPSHOT_ROOT}/TARGETS1000_2026-10-22
@@ -36,6 +39,7 @@ case $ARM in
             SUB=pca_lsi/k20/w250kb_hvg1000/mode_refit/peak_consensus/peak_consensus/HVG; CODE=combined;;
   *) echo "arm must be atac or combined" >&2; exit 1;;
 esac
+# Snapshot feature folder, cross-sample results folder and log folder (created on a live run)
 FEAT=$SNAP/$AD/data/processed/features_extracted
 CROSS=$T/$AD/results/models/CROSS_DATASET
 LOG=$T/$AD/logs/cross_mlp_xgb; [ "$SUBMIT" = --submit ] && mkdir -p "$LOG"
@@ -53,11 +57,13 @@ MEM=${MEM:-$(( big * 3 + 32 ))G}; MPART=${MPART:-$(part $MEM)}; TIME=${TIME:-24:
 echo "$ARM | $A <-> $B | features ${sa}G / ${sb}G (snapshot 2026-11-11)"
 echo "XGBoost: $XMEM, $XPART, $XTIME | MLP: $MEM, $MPART, $TIME, chunks of $CHUNK_SIZE genes"
 
+# Submit with --submit, else print the command and return a placeholder ID
 run() { if [ "$SUBMIT" = --submit ]; then sbatch --parsable "$@"; else echo "[dry] sbatch $*" >&2; echo DRY; fi; }
 
 # XGBoost, one job per direction
 for dir in "$A $B" "$B $A"; do
   set -- $dir; S=$1; U=$2; PAIR=${S}_to_${U}
+  # XGBoost unless left out or already done
   xo=$CROSS/XGBOOST/$PAIR/$SUB
   if ! has xgb; then :; elif [ -e "$xo" ]; then echo "XGBoost $PAIR: output exists, skipped"; else
     j=$(run -p $XPART -J cross_xgb_${ARM}_$PAIR -c 8 --mem=$XMEM -t $XTIME -o "$LOG/xgb_${PAIR}_%j.log" -e "$LOG/xgb_${PAIR}_%j.err" \
@@ -69,9 +75,11 @@ done
 
 # MLP, both directions in one job (chunks with results are skipped by the R script)
 if has mlp; then
+  # Skip when both directions already have results
   if [ -e "$CROSS/MLP/${A}_to_$B/$SUB/all_genes_cross_dataset_metrics.csv" ] && [ -e "$CROSS/MLP/${B}_to_$A/$SUB/all_genes_cross_dataset_metrics.csv" ]; then
     echo "MLP $A <-> $B: combined tables exist, skipped"
   else
+    # Chunked MLP command for both directions
     CMD="$RS $C/shared/R/cross_mlp_chunked.R --a $A --b $B --features-root $FEAT --params $PARAMS \
       --cross-root $CROSS --sub $SUB --rf-sub $RF_SUB --feature-arm peak_consensus \
       --export-root $T/$AD/data/processed/cross_mlp_chunks --mlp-module $CODE/python/mlp_model.py --python $PY \

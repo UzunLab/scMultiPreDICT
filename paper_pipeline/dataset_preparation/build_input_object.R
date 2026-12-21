@@ -22,11 +22,13 @@ suppressPackageStartupMessages({
   library(Seurat); library(Signac); library(GenomicRanges); library(GenomeInfoDb); library(readr); library(dplyr)
 })
 
+# Manifest path, dataset name and check-only flag
 args <- commandArgs(trailingOnly = TRUE)
 MANIFEST <- args[1]
 DATASET <- args[2]
 CHECK_ONLY <- "--check" %in% args
 
+# Output folder, MACS2 path, detection cutoff, and genome size and blacklist per genome
 BASE_OUTPUT_DIR <- Sys.getenv("SCMP_PROCESSED_DIR", file.path(RESULTS_ROOT, "scRNA_scATAC/data/processed"))
 MACS2_PATH <- Sys.getenv("SCMP_MACS2", "macs2")
 GENE_FRACTION <- 0.10
@@ -105,6 +107,7 @@ if (nzchar(row$labels_file)) {
   labels <- read_tsv(row$labels_file, show_col_types = FALSE)
   meta$celltype <- labels$celltype[match(cells, labels$barcode)]
 }
+# Peak options from the manifest
 reuse_peaks <- toupper(field("reuse_source_peaks")) == "TRUE"
 call_min_cells <- suppressWarnings(as.integer(field("peak_call_min_cells")))
 call_by_population <- !is.na(call_min_cells)
@@ -112,8 +115,10 @@ if (reuse_peaks || call_by_population) {
   # Peak counts of the selected cells in the source object's peaks
   source_peak_counts <- GetAssayData(source_obj, assay = "ATAC", layer = "counts")[, cells, drop = FALSE]
 }
+# Free the source object
 rm(source_obj); invisible(gc())
 
+# With --check, print the inputs and stop
 if (CHECK_ONLY) {
   cat(sprintf("[CHECK] fragments: %s (exists: %s)\n", fragment_path, file.exists(fragment_path)))
   cat(sprintf("[CHECK] annotation ranges: %d\n", length(gene_annotation)))
@@ -121,8 +126,10 @@ if (CHECK_ONLY) {
   quit(save = "no", status = 0)
 }
 
+# Seurat object with the kept genes
 seurat_obj <- CreateSeuratObject(counts = rna_counts[genes_keep, , drop = FALSE], assay = "RNA", meta.data = meta)
 
+# Fragments of the selected cells
 fragments <- CreateFragmentObject(path = fragment_path, cells = cells, validate.fragments = TRUE)
 if (reuse_peaks) {
   # Source object's peaks and counts
@@ -167,6 +174,7 @@ if (reuse_peaks) {
   # Fragment counts in the new peaks for the selected cells
   peak_counts <- FeatureMatrix(fragments = fragments, features = peaks, cells = cells)
 }
+# ATAC assay with the peak counts, gene annotation and chromosome sizes
 genome_info <- GenomeInfoDb::seqinfo(getExportedValue(GENOME_PACKAGE[[genome]], GENOME_PACKAGE[[genome]]))
 seurat_obj[["ATAC"]] <- CreateChromatinAssay(counts = peak_counts, fragments = fragments,
                                              annotation = gene_annotation, genome = genome_info)
@@ -174,6 +182,7 @@ seurat_obj[["ATAC"]] <- CreateChromatinAssay(counts = peak_counts, fragments = f
 seurat_obj$nCount_ATAC <- Matrix::colSums(peak_counts)
 seurat_obj$nFeature_ATAC <- Matrix::colSums(peak_counts > 0)
 
+# Save the object
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 saveRDS(seurat_obj, file.path(out_dir, paste0(DATASET, "_seurat_multiome_processed.rds")))
 # Summary of the built object

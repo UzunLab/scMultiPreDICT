@@ -34,11 +34,13 @@ import pandas as pd
 import torch
 import torch.nn as nn
 
+# Split file names and the split labels in the metrics table
 SPLIT_FILES = {"train": "train.csv", "validation": "val.csv", "test": "test.csv"}
 SOURCE_LABEL = {"train": "SourceTrain", "validation": "SourceVal", "test": "SourceTest"}
 EXTERNAL_LABEL = {"train": "ExternalTrain", "validation": "ExternalVal", "test": "ExternalTest"}
 
 
+# Command-line options
 def get_args():
     p = argparse.ArgumentParser(description="Cross-dataset MLP per gene (refit mode)")
     p.add_argument("--mlp-module", required=True, help="The arm's mlp_model.py (model, scaling, metrics)")
@@ -67,6 +69,7 @@ def get_args():
     return p.parse_args()
 
 
+# Import the arm's mlp_model.py as a module
 def load_module(path):
     spec = importlib.util.spec_from_file_location("arm_mlp", path)
     mod = importlib.util.module_from_spec(spec)
@@ -74,36 +77,44 @@ def load_module(path):
     return mod
 
 
+# Read one split CSV of a gene
 def read_split(gene_dir, split):
     return pd.read_csv(os.path.join(gene_dir, SPLIT_FILES[split]))
 
 
+# Predictor columns of a split table
 def features_of(frame):
     return [c for c in frame.columns if c not in ("cell_id", "y")]
 
 
 def train_mlp(mlp, X_train, y_train, X_val, y_val, args, device):
     # Training loop of mlp_model.py: standardized y, AdamW (no decay on biases), early stopping on validation loss
+    # Mean and SD of the training target; a zero SD becomes 1
     y_mu = float(y_train.mean())
     y_sd = float(y_train.std())
     if not np.isfinite(y_sd) or y_sd == 0:
         y_sd = 1.0
+    # Seeds and model
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     model = mlp.TabularMLP(X_train.shape[1], hidden_dim=args.hidden_dim, n_layers=args.n_layers,
                            dropout=args.dropout).to(device)
+    # Weight decay on weights only, not on biases or 1-D parameters
     decay, no_decay = [], []
     for name, param in model.named_parameters():
         (no_decay if param.ndim <= 1 or name.endswith(".bias") else decay).append(param)
     optimizer = torch.optim.AdamW([{"params": decay, "weight_decay": args.weight_decay},
                                    {"params": no_decay, "weight_decay": 0.0}], lr=args.lr)
+    # Loss and tensors of standardized targets
     loss_fn = nn.MSELoss()
     Xt = torch.from_numpy(X_train).to(device)
     yt = torch.from_numpy(((y_train - y_mu) / y_sd).astype(np.float32)).to(device)
     Xv = torch.from_numpy(X_val).to(device)
     yv = torch.from_numpy(((y_val - y_mu) / y_sd).astype(np.float32)).to(device)
     n = Xt.shape[0]
+    # Best validation loss, its weights and epoch, and epochs without improvement
     best_loss, best_state, best_epoch, wait = float("inf"), None, -1, 0
+    # Train in shuffled mini-batches, then score the validation cells
     for epoch in range(args.epochs):
         model.train()
         perm = torch.randperm(n, device=device)
@@ -116,6 +127,7 @@ def train_mlp(mlp, X_train, y_train, X_val, y_val, args, device):
         model.eval()
         with torch.no_grad():
             val_loss = loss_fn(mlp.predict_in_batches(model, Xv, args.batch_size), yv).item()
+        # Keep the best weights; stop after patience epochs without improvement
         if val_loss < best_loss - 1e-6:
             best_loss, best_epoch, wait = val_loss, epoch, 0
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
@@ -123,11 +135,13 @@ def train_mlp(mlp, X_train, y_train, X_val, y_val, args, device):
             wait += 1
             if wait >= args.patience:
                 break
+    # Restore the best weights
     if best_state is None:
         raise RuntimeError("Training never produced a finite validation loss")
     model.load_state_dict(best_state)
     model.eval()
 
+    # Predict on the original target scale
     def predict(X):
         with torch.no_grad():
             p = mlp.predict_in_batches(model, torch.from_numpy(X).to(device), args.batch_size).cpu().numpy()
@@ -137,6 +151,7 @@ def train_mlp(mlp, X_train, y_train, X_val, y_val, args, device):
 
 
 def run_gene(gene, mlp, args, device, external_splits):
+    # Read the source splits and the chosen external splits of this gene
     src_dir = os.path.join(args.source_dir, gene)
     ext_dir = os.path.join(args.external_dir, gene)
     src = {s: read_split(src_dir, s) for s in ("train", "validation", "test")}
@@ -147,11 +162,14 @@ def run_gene(gene, mlp, args, device, external_splits):
         common &= set(features_of(frame))
     common.discard(gene)
     order = [c for c in features_of(src["train"]) if c in common]
+    # Stop if no predictor is shared
     if not order:
         raise ValueError("No common predictor features")
+    # Predictor counts of each sample without the target
     n_src = len([c for c in features_of(src["train"]) if c != gene])
     n_ext = len([c for c in features_of(ext[external_splits[0]]) if c != gene])
 
+    # Feature matrices and targets in the shared column order; stop on non-finite values
     X = {("src", s): f[order].to_numpy(dtype=np.float32) for s, f in src.items()}
     X.update({("ext", s): f[order].to_numpy(dtype=np.float32) for s, f in ext.items()})
     Y = {("src", s): f["y"].to_numpy(dtype=np.float32) for s, f in src.items()}
@@ -163,11 +181,13 @@ def run_gene(gene, mlp, args, device, external_splits):
     train_s, val_s, _, mins, ranges, zero_var = mlp.scale_min_max(X[("src", "train")], X[("src", "validation")],
                                                                   X[("src", "test")])
 
+    # Apply the source training scaling; constant columns become 0
     def scale(M):
         Ms = (M - mins) / ranges
         Ms[:, zero_var] = 0.0
         return Ms.astype(np.float32)
 
+    # Train, then score every source and external split
     predict, best_epoch = train_mlp(mlp, train_s, Y[("src", "train")], val_s, Y[("src", "validation")], args, device)
     rows = []
     for (side, split) in X:
@@ -179,6 +199,7 @@ def run_gene(gene, mlp, args, device, external_splits):
                      "TestDataset": args.test_dataset, "FeatureArm": args.feature_arm, "ModelMode": "refit",
                      "N_Common_Features": len(order), "N_Source_Features": n_src, "N_External_Features": n_ext,
                      "N_Source_Train_Cells": len(Y[("src", "train")]), "Best_Epoch": best_epoch})
+    # Save the metrics of this gene
     out = pd.DataFrame(rows)
     os.makedirs(os.path.join(args.output_dir, gene), exist_ok=True)
     out.to_csv(os.path.join(args.output_dir, gene, "metrics.csv"), index=False)
@@ -186,11 +207,13 @@ def run_gene(gene, mlp, args, device, external_splits):
 
 
 def main():
+    # Options, model module, external splits and device
     args = get_args()
     mlp = load_module(args.mlp_module)
     external_splits = [s.strip() for s in args.external_splits.split(",") if s.strip()]
     device = torch.device("cuda" if torch.cuda.is_available() and not args.use_cpu else "cpu")
     print(f"Device: {device} | external splits: {external_splits}")
+    # Genes: the given list, else genes exported in both samples
     if args.genes:
         genes = [g.strip() for g in args.genes.split(",") if g.strip()]
     else:
@@ -204,9 +227,11 @@ def main():
     if done:
         raise SystemExit(f"{len(done)} gene(s) already have results in {args.output_dir} (e.g. {done[0]})")
     os.makedirs(args.output_dir, exist_ok=True)
+    # File suffix of a chunk run
     suffix = f"_{args.run_label}" if args.run_label else ""
     results, status = [], []
     t0 = time.time()
+    # Run each gene; record success or the error
     for i, gene in enumerate(genes, 1):
         try:
             results.append(run_gene(gene, mlp, args, device, external_splits))
@@ -214,13 +239,16 @@ def main():
         except Exception as e:
             status.append({"Gene": gene, "Status": "failed", "Error": str(e)})
             print(f"  {gene}: FAILED ({e})")
+        # Print progress every 50 genes
         if i % 50 == 0:
             print(f"  {i}/{len(genes)} genes ({time.time() - t0:.0f} s)")
+    # Save the status table and the combined metrics, and print median Spearman per split
     pd.DataFrame(status).to_csv(os.path.join(args.output_dir, f"processing_status{suffix}.csv"), index=False)
     if results:
         allm = pd.concat(results, ignore_index=True)
         allm.to_csv(os.path.join(args.output_dir, f"all_genes_cross_dataset_metrics{suffix}.csv"), index=False)
         print(allm.groupby("Split")["Spearman"].median())
+    # Print the success count and time
     print(f"Done: {sum(s['Status'] == 'success' for s in status)}/{len(genes)} genes in {time.time() - t0:.0f} s")
 
 

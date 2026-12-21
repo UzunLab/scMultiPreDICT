@@ -2,8 +2,10 @@
 # Generic runner for XGBoost, export, MLP, ResNet and PyTorch aggregation jobs.
 # Submit through submit_new_models.sh rather than calling this file directly.
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Stop if a required variable from submit_new_models.sh is missing
 for var in CONFIG_PATH PIPELINE_DIR ARM MODEL_NAME CONDA_ENV_R; do
     if [ -z "${!var:-}" ]; then
         echo "ERROR: Required environment variable $var is not set."
@@ -11,8 +13,10 @@ for var in CONFIG_PATH PIPELINE_DIR ARM MODEL_NAME CONDA_ENV_R; do
     fi
 done
 
+# Repository root
 REPO_DIR="$(cd "${PIPELINE_DIR}/.." && pwd)"
 
+# Load conda's shell setup from the first install found
 CONDA_FOUND=false
 for conda_init in "$HOME/miniconda3/etc/profile.d/conda.sh" \
                   "$HOME/anaconda3/etc/profile.d/conda.sh" \
@@ -30,6 +34,7 @@ if ! $CONDA_FOUND; then
     exit 1
 fi
 
+# Activate the R environment and use its R library, plus EXTRA_R_LIBS when set
 activate_r_environment() {
     deactivate_python_virtualenv
     conda activate "$CONDA_ENV_R"
@@ -62,6 +67,7 @@ deactivate_python_virtualenv() {
     hash -r 2>/dev/null || true
 }
 
+# Print the job details
 echo "============================================"
 echo "scMultiPreDICT - Mandatory New Model"
 echo "============================================"
@@ -73,19 +79,24 @@ echo "Pipeline dir: $PIPELINE_DIR"
 echo "Start time:   $(date)"
 echo "============================================"
 
+# Config read by the R step scripts
 export SCMULTIPREDICT_CONFIG="$CONFIG_PATH"
 
+# Run the requested model
 case "$MODEL_NAME" in
     xgboost)
+        # XGBoost: check the package, then train
         activate_r_environment
         Rscript -e 'if (!requireNamespace("xgboost", quietly = TRUE)) stop("R package xgboost is not installed")'
         Rscript "$PIPELINE_DIR/R/10_xgboost_model.R"
         ;;
     export)
+        # Export the features for the PyTorch models
         activate_r_environment
         Rscript "$PIPELINE_DIR/R/11_export_features_for_pytorch.R"
         ;;
     mlp|resnet)
+        # MLP or ResNet: stop if the Python environment or model label is missing
         for var in CONDA_ENV_PYTHON MODEL_PARAM_LABEL; do
             if [ -z "${!var:-}" ]; then
                 echo "ERROR: Required environment variable $var is not set for $MODEL_NAME."
@@ -93,9 +104,11 @@ case "$MODEL_NAME" in
             fi
         done
 
+        # Temporary table of gene set, input folder, output folder and sample name, removed on exit
         manifest_file="$(mktemp "${SLURM_TMPDIR:-/tmp}/scmultipredict_${MODEL_NAME}_XXXXXX.tsv")"
         trap 'rm -f "$manifest_file"' EXIT
 
+        # Write that table with R
         activate_r_environment
         Rscript "$REPO_DIR/shared/R/resolve_pytorch_paths.R" \
             --config "$CONFIG_PATH" \
@@ -104,27 +117,32 @@ case "$MODEL_NAME" in
             --param-label "$MODEL_PARAM_LABEL" \
             --output "$manifest_file"
 
+        # Switch to the Python environment
         deactivate_python_virtualenv
         conda activate "$CONDA_ENV_PYTHON"
         unset R_LIBS R_LIBS_USER R_LIBS_SITE
         export PYTHONUNBUFFERED=1
 
+        # Print the PyTorch version and GPU status; stop if a GPU was requested and none is available
         python -c 'import numpy, pandas, scipy, torch; print("PyTorch:", torch.__version__, "CUDA:", torch.cuda.is_available())'
         if [ "${MODEL_REQUIRE_GPU:-true}" = "true" ]; then
             python -c 'import torch; assert torch.cuda.is_available(), "A GPU was requested but CUDA is unavailable"'
         fi
 
+        # Model script of this arm
         model_script="$PIPELINE_DIR/python/${MODEL_NAME}_model.py"
         if [ ! -f "$model_script" ]; then
             echo "ERROR: Model script not found: $model_script"
             exit 1
         fi
 
+        # Extra model options from MODEL_ARGS
         model_args=()
         if [ -n "${MODEL_ARGS:-}" ]; then
             read -r -a model_args <<< "$MODEL_ARGS"
         fi
 
+        # Gene chunks: need a chunk index, no --genes in MODEL_ARGS, and skip the per-chunk aggregation
         chunks="${MODEL_GENE_CHUNKS:-1}"
         chunk_index="${MODEL_GENE_CHUNK_INDEX:-}"
         if [ "$chunks" -gt 1 ]; then
@@ -141,6 +159,7 @@ case "$MODEL_NAME" in
             model_args+=(--skip-aggregate)
         fi
 
+        # Train the model once per gene set in the table
         processed_sets=0
         while IFS=$'	' read -r gene_set input_dir output_dir sample_name; do
             [ -n "$gene_set" ] || continue
@@ -149,6 +168,7 @@ case "$MODEL_NAME" in
             echo "Input:  $input_dir"
             echo "Output: $output_dir"
 
+            # Genes of this chunk; skip the gene set if the chunk is empty
             chunk_args=()
             if [ "$chunks" -gt 1 ]; then
                 gene_csv=$(python "$REPO_DIR/shared/python/select_gene_chunk.py" \
@@ -174,12 +194,14 @@ case "$MODEL_NAME" in
             processed_sets=$((processed_sets + 1))
         done < "$manifest_file"
 
+        # Stop if no gene set was run
         if [ "$processed_sets" -eq 0 ]; then
             echo "ERROR: No gene sets were resolved for $MODEL_NAME."
             exit 1
         fi
         ;;
     pytorch_aggregate)
+        # PyTorch aggregation: stop if a required variable is missing or the source model is not mlp or resnet
         for var in CONDA_ENV_PYTHON MODEL_AGGREGATE_SOURCE MODEL_PARAM_LABEL; do
             if [ -z "${!var:-}" ]; then
                 echo "ERROR: Required environment variable $var is not set for PyTorch aggregation."
@@ -191,6 +213,7 @@ case "$MODEL_NAME" in
             *) echo "ERROR: MODEL_AGGREGATE_SOURCE must be mlp or resnet."; exit 1 ;;
         esac
 
+        # Temporary table of gene sets and folders, written with R, removed on exit
         manifest_file="$(mktemp "${SLURM_TMPDIR:-/tmp}/scmultipredict_${MODEL_NAME}_XXXXXX.tsv")"
         trap 'rm -f "$manifest_file"' EXIT
 
@@ -202,12 +225,14 @@ case "$MODEL_NAME" in
             --param-label "$MODEL_PARAM_LABEL" \
             --output "$manifest_file"
 
+        # Switch to the Python environment
         deactivate_python_virtualenv
         conda activate "$CONDA_ENV_PYTHON"
         unset R_LIBS R_LIBS_USER R_LIBS_SITE
         export PYTHONUNBUFFERED=1
         python -c 'import pandas; print("pandas:", pandas.__version__)'
 
+        # Aggregate the per-gene results once per gene set in the table
         processed_sets=0
         while IFS=$'	' read -r gene_set input_dir output_dir sample_name; do
             [ -n "$gene_set" ] || continue
@@ -224,6 +249,7 @@ case "$MODEL_NAME" in
             processed_sets=$((processed_sets + 1))
         done < "$manifest_file"
 
+        # Stop if no gene set was aggregated
         if [ "$processed_sets" -eq 0 ]; then
             echo "ERROR: No gene sets were resolved for PyTorch aggregation."
             exit 1

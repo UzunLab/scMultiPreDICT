@@ -3,11 +3,12 @@
 # against its CSV.
 # Inputs: tables/supplementary/final/Supplementary_Table_S*.csv
 # Output: tables/supplementary/final/Supplementary_Tables_S1-S6.xlsx
-# Usage: Rscript 07_supplementary/02_supplementary_tables_workbook.R   (needs openxlsx: conda environment r-bioc-43)
+# Usage: Rscript 07_supplementary/02_supplementary_tables_workbook.R   (needs the openxlsx package)
 
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "paths.R"))
 suppressPackageStartupMessages(library(openxlsx))
 
+# Final tables folder; workbook path
 DIR <- file.path(FIGURES_ROOT, "tables", "supplementary", "final")
 OUT <- file.path(DIR, "Supplementary_Tables_S1-S6.xlsx")
 
@@ -27,12 +28,14 @@ SHEETS <- data.frame(
             "Supplementary Table S6. Pseudobulk differential expression between sinonasal tumors and normal mucosa (predictors in Figure 8C and 8D)",
             "Supplementary Table S6. Pseudobulk differential expression between sinonasal tumors and normal mucosa (all tested genes)"),
   stringsAsFactors = FALSE)
+# Full CSV paths; all files present and sheet names within the Excel limit of 31 characters
 SHEETS$file <- file.path(DIR, paste0("Supplementary_Table_", SHEETS$file, ".csv"))
 stopifnot(all(file.exists(SHEETS$file)), all(nchar(SHEETS$sheet) <= 31))
 
 # Reads a CSV with column names and text kept as written
 read_table <- function(f) utils::read.csv(f, check.names = FALSE, stringsAsFactors = FALSE, na.strings = "")
 
+# Empty workbook; bold header style
 wb <- createWorkbook()
 header <- createStyle(textDecoration = "bold")
 # Contents sheet: worksheet name and table title
@@ -45,6 +48,7 @@ for (i in seq_len(nrow(SHEETS))) {
   writeData(wb, SHEETS$sheet[i], read_table(SHEETS$file[i]), headerStyle = header, keepNA = FALSE)
   freezePane(wb, SHEETS$sheet[i], firstRow = TRUE)
 }
+# Workbook saved
 saveWorkbook(wb, OUT, overwrite = TRUE)
 
 # Check: every worksheet has the rows, columns, names and values of its CSV
@@ -55,4 +59,5 @@ for (i in seq_len(nrow(SHEETS))) {
     isTRUE(all.equal(csv, xl, check.attributes = FALSE, tolerance = 1e-12))
   cat(sprintf("%-18s %6d rows x %3d columns  %s\n", SHEETS$sheet[i], nrow(csv), ncol(csv), if (same) "matches CSV" else "DIFFERS"))
 }
+# Workbook size
 cat(sprintf("%s: %.2f MB\n", basename(OUT), file.size(OUT) / 1048576))

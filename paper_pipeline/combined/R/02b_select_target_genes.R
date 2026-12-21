@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_035: Select Target Genes for Prediction (Automated)
+# Step 02b: Select Target Genes for Prediction
 # ============================================================================
 # Purpose: Select random non-HVG genes to use as prediction targets
 # This runs AFTER Step_020 (splitting) but BEFORE Step_040 (feature extraction)
@@ -66,6 +66,7 @@ suppressPackageStartupMessages({
   library(GenomeInfoDb)
 })
 
+# Gene-range helpers (collapse_to_gene_ranges)
 source(file.path(REPO_DIR, "shared", "R", "gene_annotation_utils.R"))
 
 # Create output directories
@@ -75,10 +76,12 @@ create_output_directories()
 set.seed(SEED_TARGET_GENES)
 
 cat("\n")
+# Step banner
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 035: Select Target Genes for Prediction\n")
 cat("=", rep("=", 70), "\n\n", sep = "")
 
+# Selection parameters
 cat("Parameters:\n")
 cat(sprintf("  Number of random target genes: %d\n", N_RANDOM_TARGET_GENES))
 cat(sprintf("  Detection rate range: %.0f%% - %.0f%%\n", TARGET_MIN_DETECTION, TARGET_MAX_DETECTION))
@@ -90,6 +93,7 @@ cat(sprintf("  Random seed: %d\n\n", SEED_TARGET_GENES))
 # ============================================================================
 cat("=== Loading Seurat object ===\n\n")
 
+# Seurat object with split labels from Step 02
 input_file <- file.path(
   OUTPUT_SPLITS_DIR,
   paste0(SAMPLE_NAME, "_seurat_obj_with_splits.rds")
@@ -158,6 +162,7 @@ seurat_train <- FindTopFeatures(
 )
 variable_peaks <- VariableFeatures(seurat_train)
 
+# No variable peaks at the cutoff: all peaks used (cutoff q0)
 if (length(variable_peaks) == 0) {
   cat("WARNING: No variable peaks with cutoff", HVG_PEAK_QUANTILE_CUTOFF,
       "— retrying with 'q0'...\n")
@@ -175,6 +180,7 @@ DefaultAssay(seurat_train) <- "RNA"
 peak_ranges     <- granges(seurat_train[["ATAC"]])
 gene_annotation <- Annotation(seurat_train[["ATAC"]])
 
+# Peak names from the assay row names when the ranges are unnamed
 if (is.null(names(peak_ranges)) || any(is.na(names(peak_ranges)))) {
   names(peak_ranges) <- rownames(seurat_train[["ATAC"]])
 }
@@ -192,6 +198,7 @@ hvg_annot_idx    <- which(!is.na(gene_annotation$gene_name) &
                              gene_annotation$gene_name %in% hvgs)
 gene_annot_hvg   <- gene_annotation[hvg_annot_idx]
 
+# No annotated HVGs: empty HVG results
 if (length(gene_annot_hvg) == 0) {
   warning("None of the HVGs have genomic annotations. HVG target selection skipped.")
   hvg_target_genes    <- character(0)
@@ -202,6 +209,7 @@ if (length(gene_annot_hvg) == 0) {
   # One gene-level range per HVG
   gene_annot_hvg   <- collapse_to_gene_ranges(gene_annot_hvg)
 
+  # HVGs without an annotation reported
   missing_annot <- setdiff(hvgs, gene_annot_hvg$gene_name)
   cat(sprintf("HVGs with genomic annotation : %d / %d\n",
               length(gene_annot_hvg), length(hvgs)))
@@ -219,12 +227,14 @@ if (length(gene_annot_hvg) == 0) {
   # Count variable peaks per gene window
   hits <- findOverlaps(peak_ranges, gene_windows, ignore.strand = TRUE)
   peak_names_all <- names(peak_ranges)
+  # Peaks overlapping each gene window, kept if variable
   gene_to_var_peaks <- split(
     peak_names_all[queryHits(hits)],
     names(gene_windows)[subjectHits(hits)]
   )
   gene_to_var_peaks <- lapply(gene_to_var_peaks, intersect, variable_peaks)
 
+  # Variable-peak count per HVG window (0 when none)
   peaks_per_hvg <- setNames(integer(length(gene_windows)), names(gene_windows))
   if (length(gene_to_var_peaks) > 0) {
     peaks_per_hvg[names(gene_to_var_peaks)] <- lengths(gene_to_var_peaks)
@@ -240,6 +250,7 @@ if (length(gene_annot_hvg) == 0) {
     stringsAsFactors        = FALSE
   )
   hvg_peak_df$n_variable_peaks[is.na(hvg_peak_df$n_variable_peaks)] <- 0L
+  # Pass = annotated with at least MIN_PEAKS_PER_GENE variable peaks; status label per gene
   hvg_peak_df$passes_peak_threshold <- hvg_peak_df$has_annotation &
                                        hvg_peak_df$n_variable_peaks >= MIN_PEAKS_PER_GENE
   hvg_peak_df$peak_filter_status <- ifelse(
@@ -247,12 +258,15 @@ if (length(gene_annot_hvg) == 0) {
     ifelse(hvg_peak_df$passes_peak_threshold, "pass", "fail_peak_threshold")
   )
 
+  # Passing HVGs in variability order; the top N_HVG_GENES are the targets
   passing_hvgs_ranked <- hvg_peak_df$gene[hvg_peak_df$passes_peak_threshold]
   hvg_target_genes    <- head(passing_hvgs_ranked, N_HVG_GENES)
 
+  # Rank among passing HVGs; selected flag
   hvg_peak_df$selection_rank_if_passed <- match(hvg_peak_df$gene, passing_hvgs_ranked)
   hvg_peak_df$selected_for_prediction  <- hvg_peak_df$gene %in% hvg_target_genes
 
+  # Pass and selection counts
   cat(sprintf("\nHVG peak threshold results:\n"))
   cat(sprintf("  Passing (>= %d peaks): %d / %d (%.1f%%)\n",
               MIN_PEAKS_PER_GENE,
@@ -263,6 +277,7 @@ if (length(gene_annot_hvg) == 0) {
   cat(sprintf("  Selected top %d HVG targets: %d\n\n",
               N_HVG_GENES, length(hvg_target_genes)))
 
+  # Warning when fewer HVGs pass than requested
   if (length(hvg_target_genes) < N_HVG_GENES) {
     warning(sprintf(paste(
       "Only %d HVGs passed the peak threshold (requested %d).",
@@ -276,12 +291,14 @@ if (length(gene_annot_hvg) == 0) {
 # ============================================================================
 cat("=== Calculating gene statistics ===\n\n")
 
+# Training RNA counts; non-HVG subset
 rna_counts <- GetAssayData(seurat_train, assay = "RNA", layer = "counts")
 rna_counts_non_hvg <- rna_counts[non_hvgs, , drop = FALSE]
 
 # Add detection_pct to hvg_peak_df — rna_counts (all genes) is first available here
 hvg_detection_pct <- 100 * Matrix::rowSums(rna_counts[hvgs, , drop = FALSE] > 0) /
                      ncol(seurat_train)
+# Detection rate (%) added to the HVG table
 if (nrow(hvg_peak_df) > 0) {
   hvg_peak_df$detection_pct <- unname(
     hvg_detection_pct[match(hvg_peak_df$gene, names(hvg_detection_pct))]
@@ -300,6 +317,7 @@ gene_stats <- data.frame(
   stringsAsFactors = FALSE
 )
 
+# Range of detection rate and mean expression
 cat(sprintf("Gene statistics computed for %d non-HVG genes\n", nrow(gene_stats)))
 cat(sprintf("  Detection rate - range: %.1f%% - %.1f%%\n", 
             min(gene_stats$detection_rate), max(gene_stats$detection_rate)))
@@ -318,6 +336,7 @@ eligible_mask <- gene_stats$detection_rate >= TARGET_MIN_DETECTION &
 
 eligible_genes <- gene_stats$gene[eligible_mask]
 
+# Criteria and eligible count
 cat(sprintf("Eligibility criteria:\n"))
 cat(sprintf("  Detection rate: %.0f%% - %.0f%%\n", TARGET_MIN_DETECTION, TARGET_MAX_DETECTION))
 cat(sprintf("  Mean expression: > %.2f\n", TARGET_MIN_MEAN_EXPR))
@@ -362,20 +381,24 @@ if (!is.null(gene_annotation) && length(gene_annotation) > 0 &&
 
     # Count variable peaks per window
     hits_elig <- findOverlaps(peak_ranges, elig_gene_windows, ignore.strand = TRUE)
+    # Peaks overlapping each window, kept if variable
     elig_to_var_peaks <- split(
       names(peak_ranges)[queryHits(hits_elig)],
       names(elig_gene_windows)[subjectHits(hits_elig)]
     )
     elig_to_var_peaks <- lapply(elig_to_var_peaks, intersect, variable_peaks)
 
+    # Variable-peak count per window (0 when none)
     peaks_per_elig <- setNames(integer(length(elig_gene_windows)), names(elig_gene_windows))
     if (length(elig_to_var_peaks) > 0) {
       peaks_per_elig[names(elig_to_var_peaks)] <- lengths(elig_to_var_peaks)
     }
 
+    # Passing genes; eligible genes without an annotation (excluded)
     passing_random     <- names(peaks_per_elig)[peaks_per_elig >= MIN_PEAKS_PER_GENE]
     no_annot_random    <- setdiff(eligible_genes, names(peaks_per_elig))
 
+    # Annotated, excluded and passing counts
     cat(sprintf("Eligible genes with annotation  : %d / %d\n",
                 length(gene_annot_elig), length(eligible_genes)))
     cat(sprintf("Without annotation (excluded)   : %d\n", length(no_annot_random)))
@@ -385,6 +408,7 @@ if (!is.null(gene_annotation) && length(gene_annotation) > 0 &&
                 length(gene_annot_elig),
                 100 * length(passing_random) / max(length(gene_annot_elig), 1)))
 
+    # Random pool reduced to the passing genes
     eligible_genes <- passing_random
     cat(sprintf("Eligible after peak filter      : %d\n\n", length(eligible_genes)))
 
@@ -397,6 +421,7 @@ if (!is.null(gene_annotation) && length(gene_annotation) > 0 &&
                                      "pass", "fail_peak_threshold"),
       stringsAsFactors      = FALSE
     )
+    # Genes without an annotation added with status missing_annotation
     if (length(no_annot_random) > 0) {
       random_pool_df <- rbind(random_pool_df, data.frame(
         gene                  = no_annot_random,
@@ -406,6 +431,7 @@ if (!is.null(gene_annotation) && length(gene_annotation) > 0 &&
         stringsAsFactors      = FALSE
       ))
     }
+    # Detection rate and mean expression added
     random_pool_df <- merge(
       random_pool_df,
       gene_stats[, c("gene", "detection_rate", "mean_expression")],
@@ -424,6 +450,7 @@ cat("=== Selecting random target genes ===\n\n")
 
 n_targets <- N_RANDOM_TARGET_GENES
 
+# All eligible genes when fewer than requested; otherwise a random sample
 if (length(eligible_genes) < n_targets) {
   warning(sprintf("Only %d eligible genes available. Using all of them.", length(eligible_genes)))
   target_genes <- eligible_genes
@@ -451,9 +478,11 @@ if (nrow(random_pool_df) > 0) {
 }
 
 # Build stage-by-stage filtering summary
+# Annotated and passing HVG counts
 n_hvg_annot   <- if (nrow(hvg_peak_df) > 0) sum(hvg_peak_df$has_annotation)         else 0L
 n_hvg_passing <- if (nrow(hvg_peak_df) > 0) sum(hvg_peak_df$passes_peak_threshold)  else 0L
 
+# Genes before and after each filtering stage, HVG and random
 filtering_summary <- data.frame(
   stage = c(
     sprintf("HVG selection (top %d, FindVariableFeatures)", N_VARIABLE_FEATURES),
@@ -486,6 +515,7 @@ filtering_summary <- data.frame(
   ),
   stringsAsFactors = FALSE
 )
+# Genes removed and percentage retained per stage
 filtering_summary$removed_or_not_selected <- filtering_summary$before_count -
                                              filtering_summary$after_count
 filtering_summary$pct_retained <- round(
@@ -497,6 +527,7 @@ filtering_summary$pct_retained <- round(
 # ============================================================================
 cat("=== Target gene summary ===\n\n")
 
+# Detection rate and mean expression of the selected random targets
 cat(sprintf("Detection rate:\n"))
 cat(sprintf("  Mean: %.1f%%\n", mean(target_summary$detection_rate)))
 cat(sprintf("  Median: %.1f%%\n", median(target_summary$detection_rate)))
@@ -515,12 +546,14 @@ cat(sprintf("  Range: %.3f - %.3f\n\n",
 cat("=== Saving outputs ===\n\n")
 
 # Create output directory if needed
+# Output folder (created if missing)
 output_dir <- path.expand(OUTPUT_TARGET_GENES_DIR)
 if (!dir.exists(output_dir)) {
   dir.create(output_dir, recursive = TRUE)
 }
 
 # Define output filenames
+# Output file paths
 output_file_list    <- file.path(output_dir, paste0("target_genes_random_", n_targets, ".txt"))
 output_file_summary <- file.path(output_dir, paste0("target_genes_random_", n_targets, "_summary.csv"))
 output_file_stats   <- file.path(output_dir, "all_non_hvg_gene_stats.csv")
@@ -532,6 +565,7 @@ random_pool_file        <- file.path(output_dir, "random_gene_pool_peak_filter_d
 filtering_summary_file  <- file.path(output_dir, "filtering_summary.csv")
 
 # Save random target gene list
+# Random targets: gene list, summary, statistics of all non-HVGs, peak filter details
 writeLines(target_genes, output_file_list)
 cat(sprintf("  Saved random target gene list  : %s\n", output_file_list))
 
@@ -547,6 +581,7 @@ if (nrow(random_pool_df) > 0) {
 }
 
 # Save HVG target gene list
+# HVG targets: gene list, all passing HVGs, peak filter details
 if (length(hvg_target_genes) > 0) {
   writeLines(hvg_target_genes, hvg_output_file_list)
   cat(sprintf("  Saved HVG target gene list     : %s\n", hvg_output_file_list))
@@ -569,6 +604,7 @@ cat(sprintf("  Saved filtering summary        : %s\n", filtering_summary_file))
 # ============================================================================
 cat("\n=== Generating diagnostic plots ===\n\n")
 
+# Plots folder (created if missing)
 plots_dir <- file.path(output_dir, "plots")
 if (!dir.exists(plots_dir)) {
   dir.create(plots_dir, recursive = TRUE)
@@ -608,8 +644,10 @@ ggsave(file.path(plots_dir, "02_mean_expression_distribution.png"), p2,
 cat("  ✓ Saved mean expression distribution plot\n")
 
 # Plot 3: Detection vs Expression scatter
+# Selected flag for coloring
 gene_stats$selected <- gene_stats$gene %in% target_genes
 
+# Mean expression vs detection rate, selected genes in red, with the thresholds
 p3 <- ggplot(gene_stats, aes(x = mean_expression, y = detection_rate, color = selected)) +
   geom_point(alpha = 0.5, size = 1) +
   scale_x_log10() +
@@ -633,6 +671,7 @@ ggsave(file.path(plots_dir, "03_gene_selection_scatter.png"), p3,
 cat("  ✓ Saved gene selection scatter plot\n")
 
 # Plot 4: Selected genes statistics
+# Detection rate histogram of the selected random targets
 p4 <- ggplot(target_summary, aes(x = detection_rate)) +
   geom_histogram(bins = 20, fill = "coral", alpha = 0.7, color = "white") +
   labs(title = "Detection Rate of Selected Target Genes",
@@ -648,6 +687,7 @@ cat("  Saved selected genes detection plot\n")
 
 # Plot 5: HVG peak count distribution (if HVG selection ran)
 if (nrow(hvg_peak_df) > 0) {
+  # Variable peaks per annotated HVG, colored by pass/fail, with the threshold
   p5 <- ggplot(hvg_peak_df[hvg_peak_df$has_annotation, ],
                aes(x = n_variable_peaks,
                    fill = passes_peak_threshold)) +
@@ -682,6 +722,7 @@ cat("\nCreating combined PDF report...\n")
 
 pdf(file.path(plots_dir, "02b_Target_Genes_Report.pdf"), width = 10, height = 8)
 
+# Title page of the PDF report
 plot.new()
 text(0.5, 0.65, "Step 02b: Target Gene Selection Report", cex = 2, font = 2)
 text(0.5, 0.50, sprintf("Sample: %s", SAMPLE_NAME), cex = 1.2)
@@ -689,6 +730,7 @@ text(0.5, 0.40, sprintf("Random non-HVG targets: %d", length(target_genes)), cex
 text(0.5, 0.30, sprintf("HVG targets (ATAC-validated): %d", length(hvg_target_genes)), cex = 1.2)
 text(0.5, 0.20, sprintf("Date: %s", Sys.Date()), cex = 1.2)
 
+# One page per plot (HVG peak plot only if made)
 print(p1)
 print(p2)
 print(p3)
@@ -706,6 +748,7 @@ cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 035 COMPLETE\n")
 cat("=", rep("=", 70), "\n\n", sep = "")
 
+# Counts at each selection stage
 cat("Summary:\n")
 cat(sprintf("  Total genes             : %d\n", length(all_genes)))
 cat(sprintf("  HVGs (top %d)          : %d\n", N_VARIABLE_FEATURES, length(hvgs)))
@@ -717,6 +760,7 @@ cat(sprintf("  HVGs passing peak check : %d\n", length(passing_hvgs_ranked)))
 cat(sprintf("  HVG targets selected    : %d / %d requested\n\n",
             length(hvg_target_genes), N_HVG_GENES))
 
+# Files written
 cat("Output files:\n")
 cat(sprintf("  - %s\n", basename(output_file_list)))
 cat(sprintf("  - %s\n", basename(output_file_summary)))

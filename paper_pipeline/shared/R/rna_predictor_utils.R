@@ -1,5 +1,6 @@
 # Utilities for selecting RNA predictor genes from training data only.
 
+# Standard name of the predictor mode; stop if unsupported
 normalize_rna_predictor_mode <- function(mode) {
   mode <- tolower(trimws(as.character(mode[[1]])))
   aliases <- c(
@@ -15,6 +16,7 @@ normalize_rna_predictor_mode <- function(mode) {
   unname(aliases[[mode]])
 }
 
+# Read a gene list, skipping empty and comment lines
 read_predictor_gene_file <- function(path) {
   path <- path.expand(trimws(as.character(path[[1]])))
   if (!nzchar(path) || !file.exists(path)) {
@@ -24,6 +26,7 @@ read_predictor_gene_file <- function(path) {
   unique(genes[nzchar(genes) & !startsWith(genes, "#")])
 }
 
+# Raw RNA counts of the training cells, for Seurat v5 layers or older slots
 get_training_rna_counts <- function(seurat_train) {
   old_assay <- Seurat::DefaultAssay(seurat_train)
   on.exit(Seurat::DefaultAssay(seurat_train) <- old_assay, add = TRUE)
@@ -34,6 +37,7 @@ get_training_rna_counts <- function(seurat_train) {
   )
 }
 
+# Pick the RNA predictor genes on the training cells
 resolve_rna_predictor_vocabulary <- function(
     seurat_train,
     smoothed_train_rna,
@@ -47,16 +51,19 @@ resolve_rna_predictor_vocabulary <- function(
     max_genes = Inf,
     exclude_patterns = character()) {
 
+  # Check the mode and the detection threshold
   mode <- normalize_rna_predictor_mode(mode)
   min_detection <- as.numeric(min_detection)
   if (!is.finite(min_detection) || min_detection < 0 || min_detection > 1) {
     stop("RNA_PREDICTOR_MIN_DETECTION must be a fraction between 0 and 1.")
   }
 
+  # Genes present in the smoothed training RNA
   expression_matrix <- smoothed_train_rna
   available <- rownames(expression_matrix)
   if (is.null(available)) stop("Training RNA matrix has no gene names.")
 
+  # hvg mode: the top n_hvg ranked HVGs present in the data
   if (mode == "hvg") {
     genes <- intersect(as.character(hvg_ranked), available)
     genes <- head(genes, min(as.integer(n_hvg), length(genes)))
@@ -68,6 +75,7 @@ resolve_rna_predictor_vocabulary <- function(
     return(list(genes = genes, metrics = metrics, mode = mode))
   }
 
+  # provided mode: the listed genes present in the data, capped at max_genes
   if (mode == "provided") {
     genes <- intersect(read_predictor_gene_file(provided_file), available)
     if (length(genes) == 0) stop("No provided RNA predictor genes occur in the training RNA matrix.")
@@ -80,15 +88,18 @@ resolve_rna_predictor_vocabulary <- function(
     return(list(genes = genes, metrics = metrics, mode = mode))
   }
 
+  # all_expressed mode: raw counts and smoothed values of the shared genes
   counts <- get_training_rna_counts(seurat_train)
   common <- intersect(rownames(counts), available)
   counts <- counts[common, , drop = FALSE]
   expr <- expression_matrix[common, , drop = FALSE]
 
+  # Fraction of cells detected, mean and variance per gene
   detection <- Matrix::rowMeans(counts > 0)
   means <- Matrix::rowMeans(expr)
   variances <- pmax(0, Matrix::rowMeans(expr ^ 2) - means ^ 2)
 
+  # Per-gene metrics and the filters each gene passes
   metrics <- data.frame(
     gene = common,
     detection_fraction = as.numeric(detection),
@@ -100,6 +111,7 @@ resolve_rna_predictor_vocabulary <- function(
   metrics$passes_mean <- metrics$mean_expression >= as.numeric(min_mean)
   metrics$passes_variance <- metrics$variance > as.numeric(min_variance)
   metrics$excluded_pattern <- FALSE
+  # Flag genes matching an exclusion pattern
   if (length(exclude_patterns) > 0) {
     patterns <- exclude_patterns[nzchar(exclude_patterns)]
     if (length(patterns) > 0) {
@@ -108,6 +120,7 @@ resolve_rna_predictor_vocabulary <- function(
       )
     }
   }
+  # Eligible genes pass all filters
   metrics$eligible <- metrics$passes_detection & metrics$passes_mean &
     metrics$passes_variance & !metrics$excluded_pattern
 
@@ -119,6 +132,7 @@ resolve_rna_predictor_vocabulary <- function(
   genes <- eligible$gene
   if (length(genes) == 0) stop("No RNA predictor genes passed the training-only filters.")
 
+  # Mark the selected genes and their order
   metrics$selected <- metrics$gene %in% genes
   metrics$selection_rank <- match(metrics$gene, genes)
   list(genes = genes, metrics = metrics, mode = mode)

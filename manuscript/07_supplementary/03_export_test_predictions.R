@@ -5,13 +5,14 @@
 # Inputs: predictions_test.csv of each gene model, in the result folders that load_test_metrics reads
 # Outputs: <out>/<population_id>/<population_id>_<feature_set>.csv.gz
 #          (out = RESULTS_ROOT/ZENODO_RELEASE/results/test_predictions, or the folder given as the first argument)
-# Usage: Rscript 03_export_test_predictions.R [out_dir]
+# Usage: Rscript 07_supplementary/03_export_test_predictions.R [out_dir]
 #        SCMP_POPULATIONS=<id,id,...> restricts the export to those populations (dry runs)
 
 script_file <- normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))
 source(file.path(dirname(dirname(script_file)), "figure_utils.R"))
 suppressPackageStartupMessages(library(data.table))
 
+# Run folder; output folder (first argument or the Zenodo folder); populations, optionally restricted by SCMP_POPULATIONS
 T1000 <- file.path(RESULTS_ROOT, "TARGETS1000_2026-10-22")
 OUT_DIR <- if (length(commandArgs(TRUE)) > 0) commandArgs(TRUE)[1] else
   file.path(RESULTS_ROOT, "ZENODO_RELEASE", "results", "test_predictions")
@@ -41,10 +42,13 @@ read_family <- function(dir) {
   }), fill = TRUE)
 }
 
+# One output folder per population; one file per feature set
 for (ds in POPS) {
   dir.create(file.path(OUT_DIR, ds), recursive = TRUE, showWarnings = FALSE)
   for (i in seq_len(nrow(SETS))) {
+    # Whole lung bins: the run with the LSI on the filtered bins
     approach <- if (ds == "HUMAN_LUNG_All" && SETS$approach[i] == "bins_500bp_genomewide") "bins_500bp_genomewide_top200k" else SETS$approach[i]
+    # Predictions of each model family (latest run folder), merged by gene and cell; families without results skipped
     p <- NULL
     for (fam in FAMILY_DIRS) {
       f <- latest_metrics_file(file.path(T1000, ARM_DIR[[SETS$arm[i]]], "results/models", fam, ds, arm_subpath(SETS$arm[i], approach = approach)))
@@ -57,9 +61,11 @@ for (ds in POPS) {
       p <- merge(p, d[, .(target_gene, cell_barcode, observed_new = observed)], by = c("target_gene", "cell_barcode"), all = TRUE)
       # Observed value from this family for genes missing from the earlier ones
       p[is.na(observed), observed := observed_new][, observed_new := NULL]
+      # Model columns of this family added
       p <- merge(p, d[, !"observed"], by = c("target_gene", "cell_barcode"), all = TRUE)
     }
     if (is.null(p)) { message(ds, " ", SETS$label[i], ": no results"); next }
+    # Values rounded to 4 significant digits; manuscript model names; columns and rows ordered; file saved and summarized
     mc <- intersect(names(MODELS), names(p))
     p[, c("observed", mc) := lapply(.SD, signif, 4), .SDcols = c("observed", mc)]
     setnames(p, mc, MODELS[mc])

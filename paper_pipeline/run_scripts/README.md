@@ -109,6 +109,7 @@ The bin linear and Random Forest models were submitted with `../<arm>/submit_dat
 | Script | Does |
 |---|---|
 | `shap/submit_shap_rna_all.sh` | RNA-only Random Forest SHAP on all targets of every population (gene lists from `../../manuscript/04_feature_importance/04b_shap_gene_sets_all_targets.R`) |
+| `shap/submit_shap_atac_all.sh` | ATAC-only Random Forest SHAP on all targets of every population (gene lists from `../../manuscript/04_feature_importance/04c_shap_gene_sets_atac_all_targets.R`) |
 | `shap/cancer_first100_shap.sh` | Random Forest SHAP for the first 100 cancer targets |
 
 ## Repairs of finished runs

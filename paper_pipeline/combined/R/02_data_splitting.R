@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_02: Data Splitting for Gene Prediction (Automated)
+# Step 02: Data Splitting for Gene Prediction
 # ============================================================================
 # This script splits preprocessed data into train/validation/test sets.
 # It reads configuration from config.R.
@@ -45,11 +45,14 @@ if (!file.exists(config_path)) {
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# TRUE when Step 02b must run: RUN_TARGET_GENE_SELECTION if set, otherwise when a needed target gene file is not given
 should_run_target_gene_selection <- function() {
+  # Explicit setting in the config wins
   if (exists("RUN_TARGET_GENE_SELECTION", inherits = TRUE)) {
     return(isTRUE(get("RUN_TARGET_GENE_SELECTION", inherits = TRUE)))
   }
 
+  # First element of a path setting, trimmed; "" when missing or empty
   normalize_optional_path_local <- function(path_value) {
     if (is.null(path_value) || length(path_value) == 0) {
       return("")
@@ -63,10 +66,12 @@ should_run_target_gene_selection <- function() {
     path_value
   }
 
+  # Gene sets to model and the target gene files of the config
   model_gene_set <- if (exists("MODEL_GENE_SET", inherits = TRUE)) MODEL_GENE_SET else "both"
   hvg_path <- if (exists("HVG_GENE_FILE", inherits = TRUE)) HVG_GENE_FILE else ""
   random_path <- if (exists("RANDOM_GENE_FILE", inherits = TRUE)) RANDOM_GENE_FILE else ""
 
+  # A gene set needs selection when it is modeled and has no file
   need_hvg <- model_gene_set %in% c("HVG", "both") &&
     !nzchar(normalize_optional_path_local(hvg_path))
   need_random <- model_gene_set %in% c("Random_genes", "both") &&
@@ -75,6 +80,7 @@ should_run_target_gene_selection <- function() {
   need_hvg || need_random
 }
 
+# Path of 02b_select_target_genes.R: next to this script, in R/, or in the repository's combined/R
 resolve_target_gene_script <- function() {
   candidate_paths <- c(
     file.path(script_dir, "02b_select_target_genes.R"),
@@ -88,6 +94,7 @@ resolve_target_gene_script <- function() {
     )
   }
 
+  # First existing candidate; error listing the paths checked
   existing_paths <- candidate_paths[file.exists(candidate_paths)]
   if (length(existing_paths) == 0) {
     stop(
@@ -109,9 +116,11 @@ suppressPackageStartupMessages({
 })
 
 # Create output directories
+# Output folders of the config
 create_output_directories()
 
 cat("\n")
+# Step banner
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 02: Data Splitting\n")
 cat("=", rep("=", 70), "\n\n", sep = "")
@@ -148,6 +157,7 @@ cat("=== Creating train/validation/test splits ===\n\n")
 all_cells <- colnames(seurat_obj)
 n_cells <- length(all_cells)
 
+# Split file from another context, if set in the config
 split_from_file <- if (exists("SPLIT_FROM_FILE", inherits = TRUE)) SPLIT_FROM_FILE else ""
 if (nzchar(split_from_file)) {
   # Split labels of each cell from another context's cell_data_splits.csv (e.g. its whole tissue)

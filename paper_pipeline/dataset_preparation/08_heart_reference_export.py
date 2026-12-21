@@ -32,6 +32,7 @@ def usable_cells(tissue, obs):
     return (obs["suspension_type"].astype(str).values == "nucleus") & ~np.isin(states, ["nan", "doublets"])
 
 
+# Tissue from the argument; its atlas opened on disk, fine labels and usable cells
 tissue = sys.argv[1]
 path, label_column, coarse_column = ATLASES[tissue]
 atlas = ad.read_h5ad(os.path.join(REFERENCES, path), backed="r")
@@ -55,6 +56,7 @@ if (counts.data != np.round(counts.data)).any():
     raise ValueError("Reference values are not raw counts")
 symbols = atlas.raw.var["feature_name"].astype(str)
 
+# Write the counts as genes x cells, the gene symbols, cell names, and fine and coarse labels
 out_dir = os.path.join(REFERENCES, os.path.dirname(path), "subset_500_per_label")
 os.makedirs(out_dir, exist_ok=True)
 with gzip.open(os.path.join(out_dir, "matrix.mtx.gz"), "wb") as handle:

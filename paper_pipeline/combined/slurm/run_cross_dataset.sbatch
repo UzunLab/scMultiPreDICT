@@ -29,8 +29,10 @@
 #   ALLOW_SPECIES_MISMATCH - optional true/false to bypass species guard
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Stop if a required variable is missing
 for var in TRAIN_CONFIG_PATH TEST_CONFIG_PATH PIPELINE_DIR CONDA_ENV_NAME MODEL_TYPE; do
     if [ -z "${!var:-}" ]; then
         echo "ERROR: Required environment variable $var is not set."
@@ -39,6 +41,7 @@ for var in TRAIN_CONFIG_PATH TEST_CONFIG_PATH PIPELINE_DIR CONDA_ENV_NAME MODEL_
     fi
 done
 
+# Find and load conda's shell setup
 CONDA_FOUND=false
 for conda_init in "$HOME/miniconda3/etc/profile.d/conda.sh"                   "$HOME/anaconda3/etc/profile.d/conda.sh"                   "$HOME/miniforge3/etc/profile.d/conda.sh"                   "$HOME/mambaforge/etc/profile.d/conda.sh"; do
     if [ -f "$conda_init" ]; then
@@ -48,6 +51,7 @@ for conda_init in "$HOME/miniconda3/etc/profile.d/conda.sh"                   "$
     fi
 done
 
+# Otherwise use the conda found on PATH
 if ! $CONDA_FOUND && command -v conda >/dev/null 2>&1; then
     CONDA_BASE=$(conda info --base 2>/dev/null || true)
     if [ -n "$CONDA_BASE" ] && [ -f "$CONDA_BASE/etc/profile.d/conda.sh" ]; then
@@ -59,17 +63,20 @@ if ! $CONDA_FOUND && command -v conda >/dev/null 2>&1; then
     fi
 fi
 
+# Stop if conda was not found
 if ! $CONDA_FOUND; then
     echo "ERROR: Cannot find conda initialization script"
     exit 1
 fi
 
+# Activate the environment and use its R library
 conda activate "$CONDA_ENV_NAME"
 
 export R_LIBS="$CONDA_PREFIX/lib/R/library"
 export R_LIBS_USER="$CONDA_PREFIX/lib/R/library"
 export R_LIBS_SITE=""
 
+# Script for the model type: 05a for linear and tree models, 06a for the neural network
 MODEL_TYPE_LOWER=$(printf '%s' "$MODEL_TYPE" | tr '[:upper:]' '[:lower:]')
 case "$MODEL_TYPE_LOWER" in
     linear|linear_tree|linear-tree|tree)
@@ -87,6 +94,7 @@ case "$MODEL_TYPE_LOWER" in
         ;;
 esac
 
+# Defaults of the optional settings; semicolons in the split list become commas
 FEATURE_ARM="${FEATURE_ARM:-config}"
 GENE_SET="${GENE_SET:-config}"
 EXTERNAL_SPLITS="${EXTERNAL_SPLITS:-test}"
@@ -96,6 +104,7 @@ PREDICTORS="${PREDICTORS:-all}"
 MODEL_MODE_OPTION="${MODEL_MODE_OPTION:-refit}"
 RUN_LABEL="${RUN_LABEL:-}"
 
+# Cross-dataset command
 cmd=(
     Rscript
     "$SCRIPT_NAME"
@@ -106,6 +115,7 @@ cmd=(
     --model-mode "$MODEL_MODE_OPTION"
 )
 
+# Add the optional settings that are set
 if [ -n "$FEATURE_ARM" ] && [ "$FEATURE_ARM" != "config" ] && [ "$FEATURE_ARM" != "auto" ]; then
     cmd+=(--feature-arm "$FEATURE_ARM")
 fi
@@ -123,6 +133,7 @@ if [ "$PREDICTORS" != "all" ] && [ "$SCRIPT_NAME" = "R/05a_cross_dataset_linear_
     cmd+=(--predictors "$PREDICTORS")
 fi
 
+# Optional quick-test cap and explicit folders
 if [ -n "${MAX_GENES:-}" ]; then
     cmd+=(--max-genes "$MAX_GENES")
 fi
@@ -143,6 +154,7 @@ if [ -n "${CROSS_OUTPUT_DIR:-}" ]; then
     cmd+=(--output-dir "$CROSS_OUTPUT_DIR")
 fi
 
+# Allow a species mismatch when set to a true value
 if [ -n "${ALLOW_SPECIES_MISMATCH:-}" ]; then
     case "$(printf '%s' "$ALLOW_SPECIES_MISMATCH" | tr '[:upper:]' '[:lower:]')" in
         true|t|1|yes|y)
@@ -151,6 +163,7 @@ if [ -n "${ALLOW_SPECIES_MISMATCH:-}" ]; then
     esac
 fi
 
+# Cores for linear jobs; TensorFlow environment for neural network jobs
 if [ "$MODEL_LABEL" = "linear" ]; then
     cmd+=(--cores "${SLURM_CPUS_PER_TASK:-1}")
 fi
@@ -159,6 +172,7 @@ if [ "$MODEL_LABEL" = "nn" ] && [ -n "${NN_TF_CONDA_ENV:-}" ]; then
     cmd+=(--conda-env "$NN_TF_CONDA_ENV")
 fi
 
+# Print the job details
 echo "============================================"
 echo "scMultiPreDICT - Cross-Dataset Model"
 echo "============================================"
@@ -180,6 +194,7 @@ echo "Node:            ${SLURM_NODELIST:-local}"
 echo "Start Time:      $(date)"
 echo "============================================"
 
+# Run from the arm folder, print the command and run it
 cd "$PIPELINE_DIR"
 
 echo ""
@@ -190,6 +205,7 @@ echo ""
 
 "${cmd[@]}"
 
+# Print the exit code
 EXIT_CODE=$?
 
 echo ""

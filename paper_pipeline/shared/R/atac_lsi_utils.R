@@ -9,10 +9,12 @@
 get_lsi_projection_params <- function(counts_train, reduction,
                                       feature_names = rownames(Seurat::Loadings(reduction)),
                                       scale_factor = 10000) {
+  # SVD results and the named loadings
   svd_result <- methods::slot(reduction, "misc")
   loadings <- Seurat::Loadings(reduction)
   rownames(loadings) <- feature_names
 
+  # Stop if a loading feature is missing from the training counts
   missing_features <- setdiff(feature_names, rownames(counts_train))
   if (length(missing_features) > 0) {
     stop(sprintf("%d LSI features are missing from the training counts, e.g. %s",
@@ -25,6 +27,7 @@ get_lsi_projection_params <- function(counts_train, reduction,
   # Features with no training counts carry zero weight in the training TF-IDF and SVD
   idf[feature_totals == 0] <- 0
 
+  # Return the projection quantities
   list(
     features     = feature_names,
     loadings     = loadings,
@@ -39,6 +42,7 @@ get_lsi_projection_params <- function(counts_train, reduction,
 # Project cells (columns of counts) into the training LSI space.
 # Returns a cells x components matrix including component 1.
 project_lsi <- function(counts, params) {
+  # Stop if a loading feature is missing from the counts
   missing_features <- setdiff(params$features, rownames(counts))
   if (length(missing_features) > 0) {
     stop(sprintf("%d LSI features are missing from the counts being projected, e.g. %s",
@@ -68,15 +72,19 @@ project_lsi <- function(counts, params) {
 
 # Stop if projecting the training cells does not reproduce their fitted LSI embeddings.
 check_lsi_projection <- function(counts_train, params, train_embeddings, min_correlation = 0.999) {
+  # Project the training cells and line them up with the fitted embeddings
   projected <- project_lsi(counts_train, params)
   fitted <- train_embeddings[rownames(projected), colnames(projected), drop = FALSE]
+  # Correlation of projected and fitted values per component
   component_correlation <- vapply(seq_len(ncol(fitted)),
                                   function(i) stats::cor(fitted[, i], projected[, i]),
                                   numeric(1))
+  # Stop if any component correlates below the threshold
   if (any(!is.finite(component_correlation)) || min(component_correlation) < min_correlation) {
     stop(sprintf("LSI projection does not reproduce training embeddings (min component correlation %.4f)",
                  min(component_correlation)))
   }
+  # Print the check result
   cat(sprintf("[INFO] LSI projection check passed: min component correlation %.6f, max abs difference %.2e\n",
               min(component_correlation), max(abs(projected - fitted))))
   invisible(component_correlation)

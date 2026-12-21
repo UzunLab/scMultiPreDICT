@@ -134,8 +134,10 @@ make_metacells_knn <- function(expression_matrix, embedding_matrix, k = 50,
   colnames(metacell_matrix) <- colnames(expression_matrix)
   rownames(metacell_matrix) <- rownames(expression_matrix)
   
+  # Progress bar
   pb <- txtProgressBar(min = 0, max = n_cells, style = 3)
   
+  # Average (or sum) each cell over its k nearest neighbors
   for (i in 1:n_cells) {
     neighbor_idx <- nn_indices[i, ]
     neighbor_expr <- expression_matrix[neighbor_idx, , drop = FALSE]

@@ -20,6 +20,7 @@
 #   6: Neural Network Training
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
 # ─── Validate required environment variables ─────────────────────────────────
@@ -50,6 +51,7 @@ if ! $CONDA_FOUND; then
     exit 1
 fi
 
+# Activate the environment
 conda activate "$CONDA_ENV_NAME"
 
 # Set R library paths for conda R
@@ -76,13 +78,16 @@ echo "============================================"
 # ─── Run the pipeline step ───────────────────────────────────────────────────
 cd "$PIPELINE_DIR"
 
+# Print the command
 echo ""
 echo "Running: Rscript run_pipeline.R --config \"$CONFIG_PATH\" --steps $STEP_NUM"
 echo ""
 
+# Point the step scripts to the config and run the step
 export SCMULTIPREDICT_CONFIG="$CONFIG_PATH"
 Rscript run_pipeline.R --config "$CONFIG_PATH" --steps "$STEP_NUM"
 
+# Print the exit code
 EXIT_CODE=$?
 
 echo ""

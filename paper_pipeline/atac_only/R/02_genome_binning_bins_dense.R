@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_020b: Standalone genome-wide 500 bp ATAC binning for the dense workflow
+# Step 02: Standalone genome-wide 500 bp ATAC binning for the dense workflow
 # ============================================================================
 # Purpose: tile the genome into fixed-width bins once, count fragments into
 # those bins for each split, and save the reusable raw count bundle that later
@@ -15,6 +15,7 @@ suppressPackageStartupMessages({
   library(Matrix)
 })
 
+# Folder of this script (sourced or run with Rscript)
 get_script_dir <- function() {
   sourced_files <- Filter(Negate(is.null), lapply(sys.frames(), function(x) x$ofile))
   if (length(sourced_files) > 0) {
@@ -29,6 +30,7 @@ get_script_dir <- function() {
 }
 script_dir <- get_script_dir()
 
+# Config: SCMULTIPREDICT_CONFIG, otherwise config_template.R next to this script
 env_config <- Sys.getenv("SCMULTIPREDICT_CONFIG", unset = "")
 if (nchar(env_config) > 0) {
   config_path <- normalizePath(env_config, mustWork = FALSE)
@@ -44,20 +46,24 @@ if (!file.exists(config_path)) {
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# Genome annotation packages of the config, if defined
 if (exists("load_annotation_packages", inherits = TRUE) &&
     is.function(get("load_annotation_packages", inherits = TRUE))) {
   load_annotation_packages()
 }
 
+# Shared helpers: gene annotation, ATAC LSI, binning
 for (shared_helper in c("gene_annotation_utils.R", "atac_lsi_utils.R", "binning_utils.R")) {
   source(file.path(script_dir, "..", "..", "shared", "R", shared_helper))
 }
 
+# Output folders of the config, if defined
 if (exists("create_output_directories", inherits = TRUE) &&
     is.function(get("create_output_directories", inherits = TRUE))) {
   create_output_directories()
 }
 
+# Binning defaults for settings the config does not set
 if (!exists("ATAC_BIN_SIZE_BP")) ATAC_BIN_SIZE_BP <- 500L
 if (!exists("ATAC_BIN_LABEL")) {
   ATAC_BIN_LABEL <- sprintf("bins_%dbp_genomewide", as.integer(ATAC_BIN_SIZE_BP))
@@ -69,6 +75,7 @@ if (!exists("ATAC_BIN_KEEP_ZERO_BINS")) ATAC_BIN_KEEP_ZERO_BINS <- FALSE
 if (!exists("ATAC_BIN_ZERO_FILTER_SCOPE")) ATAC_BIN_ZERO_FILTER_SCOPE <- "train"
 if (!exists("ATAC_BIN_STANDARD_CHROMS_ONLY")) ATAC_BIN_STANDARD_CHROMS_ONLY <- TRUE
 
+# Metacell folder (ATAC_METACELL_OUTPUT_DIR or OUTPUT_METACELLS_DIR); bins are shared across k, so the k<k> level is dropped
 base_metacell_dir <- if (exists("ATAC_METACELL_OUTPUT_DIR")) {
   ATAC_METACELL_OUTPUT_DIR
 } else if (exists("OUTPUT_METACELLS_DIR")) {
@@ -83,6 +90,7 @@ resolve_bin_shared_root <- function(dir_path) {
 }
 
 shared_bin_root <- resolve_bin_shared_root(base_metacell_dir)
+# Shared bin folder and its genome_bins/ output folder
 if (!exists("ATAC_BIN_SHARED_DIR")) {
   ATAC_BIN_SHARED_DIR <- file.path(shared_bin_root, ATAC_BIN_LABEL)
 }
@@ -93,6 +101,7 @@ if (!exists("ATAC_BIN_GENOME_OUTPUT_DIR")) {
 ATAC_BIN_GENOME_OUTPUT_DIR <- path.expand(ATAC_BIN_GENOME_OUTPUT_DIR)
 dir.create(ATAC_BIN_GENOME_OUTPUT_DIR, recursive = TRUE, showWarnings = FALSE)
 
+# Split Seurat object: INPUT_SEURAT_SPLITS if it exists, otherwise from OUTPUT_SPLITS_DIR or ATAC_INPUT_SPLIT_DIR
 if (exists("INPUT_SEURAT_SPLITS") &&
     nzchar(INPUT_SEURAT_SPLITS) &&
     file.exists(path.expand(INPUT_SEURAT_SPLITS))) {
@@ -110,6 +119,7 @@ if (!file.exists(seurat_obj_file)) {
   stop(sprintf("Split Seurat object not found: %s", seurat_obj_file))
 }
 
+# Settings as typed values; zero-bin filter scope must be train or all
 bin_size_bp <- as.integer(ATAC_BIN_SIZE_BP)
 process_n <- as.integer(ATAC_BIN_PROCESS_N)
 count_all_cells_at_once <- isTRUE(ATAC_BIN_COUNT_ALL_CELLS_AT_ONCE)
@@ -122,6 +132,7 @@ if (!zero_filter_scope %in% c("train", "all")) {
   stop("ATAC_BIN_ZERO_FILTER_SCOPE must be one of: 'train', 'all'")
 }
 
+# Step banner and settings
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 020b: Genome-wide ATAC binning (dense workflow)\n")
@@ -140,6 +151,7 @@ cat(sprintf("Count all cells once: %s\n", if (count_all_cells_at_once) "TRUE" el
 cat(sprintf("Validate fragments:   %s\n", if (validate_fragments) "TRUE" else "FALSE"))
 cat(sprintf("Fragment chunk size:  %d\n\n", process_n))
 
+# Split Seurat object; must have an ATAC assay and split labels
 seurat_obj <- readRDS(seurat_obj_file)
 
 if (!"ATAC" %in% names(seurat_obj@assays)) {
@@ -149,6 +161,7 @@ if (!"data_split" %in% colnames(seurat_obj@meta.data)) {
   stop("data_split column not found in the Seurat object metadata.")
 }
 
+# Cells of each split; error if a split is empty
 split_cells <- list(
   train = colnames(seurat_obj)[seurat_obj$data_split == "train"],
   validation = colnames(seurat_obj)[seurat_obj$data_split == "validation"],
@@ -163,6 +176,7 @@ for (split_name in names(split_cells)) {
   }
 }
 
+# Genome of the config; fixed-width bins over its chromosomes
 bsgenome <- get_bsgenome_from_config_fallback()
 bin_ranges_all <- make_genome_fixed_bins(
   bsgenome = bsgenome,
@@ -179,6 +193,7 @@ cat(sprintf(
   length(bin_ranges_all)
 ))
 
+# Fragment objects for counting (INPUT_FRAGMENTS if set)
 fragment_path <- if (exists("INPUT_FRAGMENTS")) INPUT_FRAGMENTS else ""
 fragment_objects <- resolve_fragment_objects_for_bins(
   seurat_obj = seurat_obj,
@@ -186,6 +201,7 @@ fragment_objects <- resolve_fragment_objects_for_bins(
   validate_fragments = validate_fragments
 )
 
+# Bin counts from fragments: all cells at once, then split by columns
 if (count_all_cells_at_once) {
   all_cells <- unname(unlist(split_cells, use.names = FALSE))
   cat(sprintf("\nCounting genome-wide bins from fragments for all cells (%d total)...\n",
@@ -210,6 +226,7 @@ if (count_all_cells_at_once) {
   rm(raw_counts_all)
   invisible(gc())
 } else {
+  # Otherwise counted per split
   raw_counts_by_split <- lapply(names(split_cells), function(split_name) {
     cells <- split_cells[[split_name]]
     cat(sprintf("\nCounting genome-wide bins from fragments for %s (%d cells)...\n",
@@ -226,6 +243,7 @@ if (count_all_cells_at_once) {
   names(raw_counts_by_split) <- names(split_cells)
 }
 
+# Bins with zero counts dropped: zero in training cells, or zero in all splits
 retained_bin_ranges <- bin_ranges_all
 if (!keep_zero_bins) {
   if (zero_filter_scope == "train") {
@@ -252,6 +270,7 @@ if (!keep_zero_bins) {
               if (zero_filter_scope == "train") "training-only" else "all-split"))
 }
 
+# Bin names as row names of each sparse matrix
 retained_bin_names <- get_feature_range_names_safe(retained_bin_ranges)
 if (is.null(retained_bin_names) || anyNA(retained_bin_names)) {
   stop("Retained genome-wide bins must have non-missing feature names.")
@@ -261,6 +280,7 @@ raw_counts_by_split <- lapply(raw_counts_by_split, function(m) {
   set_matrix_rownames_safe(m, retained_bin_names)
 })
 
+# Settings, counts and bin ranges of the bundle
 bin_metadata <- list(
   atac_feature_type = ATAC_BIN_LABEL,
   bin_size_bp = bin_size_bp,
@@ -279,12 +299,14 @@ bin_metadata <- list(
   created_at = Sys.time()
 )
 
+# Bundle saved: genome_bin_metadata.rds and raw_counts_<split>.rds
 save_genome_bin_count_bundle(
   output_dir = ATAC_BIN_GENOME_OUTPUT_DIR,
   counts_by_split = raw_counts_by_split,
   metadata = bin_metadata
 )
 
+# Files written
 cat("\n[OK] Saved genome-wide dense bin bundle\n")
 cat(sprintf("  Metadata:          %s\n",
             file.path(ATAC_BIN_GENOME_OUTPUT_DIR, "genome_bin_metadata.rds")))

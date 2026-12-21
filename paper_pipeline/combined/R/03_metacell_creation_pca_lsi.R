@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_030: Metacell Creation via KNN Smoothing (Automated)
+# Step 03: Metacell Creation via KNN Smoothing
 # ============================================================================
 # This script creates smoothed expression profiles using modality-specific
 # RNA-PCA and ATAC-LSI k-nearest-neighbour smoothing by default. It reads configuration from config.R.
@@ -18,7 +18,7 @@
 #
 # Usage:
 #   1. Ensure config.R is properly configured
-#   2. Run: Rscript Step_030.Metacell_Creation_Automated.R
+#   2. Run: Rscript 03_metacell_creation_pca_lsi.R
 # ============================================================================
 
 # Get the directory of this script to source config.R
@@ -252,10 +252,12 @@ normalize_rna <- function(obj) {
 # Build PCA transformation from training data
 build_rna_pca_fit <- function(obj, pca_dims, nfeatures = 3000,
                               excluded_features = character()) {
+  # Normalized training RNA; variable genes minus excluded ones
   obj <- normalize_rna(obj)
   obj <- FindVariableFeatures(obj, nfeatures = nfeatures, verbose = FALSE)
   vf  <- setdiff(VariableFeatures(obj), excluded_features)
 
+  # Error when fewer variable genes than PCA dimensions remain
   if (length(vf) < pca_dims + 1) {
     stop(sprintf(
       "Only %d RNA PCA features remained after excluding %d feature(s)",
@@ -263,6 +265,7 @@ build_rna_pca_fit <- function(obj, pca_dims, nfeatures = 3000,
     ))
   }
   
+  # Per-gene mean and SD of the normalized data (variance from E[x^2] - mean^2)
   X   <- GetAssayData(obj, assay = "RNA", layer = "data")[vf, , drop = FALSE]
   mu  <- Matrix::rowMeans(X)
   Xsq <- X
@@ -270,13 +273,16 @@ build_rna_pca_fit <- function(obj, pca_dims, nfeatures = 3000,
   v   <- Matrix::rowMeans(Xsq) - mu^2
   sd  <- sqrt(pmax(1e-8, v))
   
+  # Cells x genes z-scores; truncated PCA (irlba) without further centering or scaling
   Z   <- t((X - mu) / sd)
   pr  <- irlba::prcomp_irlba(Z, n = pca_dims, center = FALSE, scale. = FALSE)
   
+  # Gene loadings named by gene
   R <- pr$rotation
   if (is.null(rownames(R))) rownames(R) <- vf
   feat_names <- rownames(R)
   
+  # Fit kept for projecting other cells: genes, means, SDs, loadings, training scores, component SDs
   list(
     vf = vf,
     mu = as.numeric(mu), names_mu = names(mu),
@@ -291,31 +297,38 @@ build_rna_pca_fit <- function(obj, pca_dims, nfeatures = 3000,
 
 # Project new data into training PCA space
 project_rna_pca <- function(obj, fit) {
+  # Normalized RNA of the cells to project
   X_all <- GetAssayData(obj, assay = "RNA", layer = "data")
   
+  # Gene names of the loadings (feat_names, rotation row names or vf)
   feat_names <- if (!is.null(fit$feat_names)) fit$feat_names
   else if (!is.null(rownames(fit$rotation))) rownames(fit$rotation)
   else fit$vf
   
+  # Genes in both; error if fewer than 50 or half of the loading genes
   common <- intersect(feat_names, rownames(X_all))
   if (length(common) < max(50, floor(0.5 * length(feat_names)))) {
     stop(sprintf("Too few overlapping genes: %d of %d", length(common), length(feat_names)))
   }
   
+  # Common genes in loading order
   ord <- match(common, feat_names)
   common <- common[order(ord)]
   
   Rot <- fit$rotation
   if (is.null(rownames(Rot))) rownames(Rot) <- feat_names
   
+  # Data and loadings of the common genes
   X <- X_all[common, , drop = FALSE]
   R <- Rot[common, , drop = FALSE]
   
+  # Training means and SDs of the common genes (an SD that is missing, non-finite or 0 is set to 1)
   mu <- fit$mu; names(mu) <- fit$names_mu
   sd <- fit$sd; names(sd) <- fit$names_sd
   mu <- mu[common]; sd <- sd[common]
   sd[!is.finite(sd) | sd == 0] <- 1
   
+  # Z-scores times loadings = PC scores
   Z <- t((X - mu) / sd)
   as.matrix(Z %*% R)
 }
@@ -324,6 +337,7 @@ project_rna_pca <- function(obj, fit) {
 build_atac_lsi_signac <- function(seurat_obj, assay = "ATAC", ncomp = 30) {
   DefaultAssay(seurat_obj) <- assay
   
+  # Training ATAC counts as a sparse matrix
   counts <- GetAssayData(seurat_obj, assay = assay, layer = "counts")
   if (!inherits(counts, "dgCMatrix")) {
     counts <- as(counts, "dgCMatrix")
@@ -339,6 +353,7 @@ build_atac_lsi_signac <- function(seurat_obj, assay = "ATAC", ncomp = 30) {
   cat(sprintf("[INFO] Running Signac SVD (LSI) with %d components...\n", ncomp))
   seurat_obj <- RunSVD(seurat_obj, n = ncomp, verbose = FALSE)
 
+  # LSI cell embeddings and peak loadings, all components
   lsi_coords_full       <- Embeddings(seurat_obj, "lsi")
   feature_loadings_full <- Loadings(seurat_obj, "lsi")
 
@@ -346,12 +361,14 @@ build_atac_lsi_signac <- function(seurat_obj, assay = "ATAC", ncomp = 30) {
   projection <- get_lsi_projection_params(counts, seurat_obj[["lsi"]])
   check_lsi_projection(counts, projection, lsi_coords_full)
 
+  # Component 1 (depth-correlated) dropped
   lsi_coords      <- lsi_coords_full[, -1, drop = FALSE]
   feature_loadings <- feature_loadings_full[, -1, drop = FALSE]
 
   cat(sprintf("[INFO] ATAC LSI complete: %d peaks × %d cells; %d components (skipped 1st)\n",
               nrow(feature_loadings), nrow(lsi_coords), ncol(lsi_coords)))
 
+  # Fit kept for projecting other cells
   list(
     seurat_obj       = seurat_obj,
     feature_loadings = feature_loadings,
@@ -367,6 +384,7 @@ project_atac_lsi_signac <- function(seurat_obj_split, train_fit, assay = "ATAC")
   
   cat("[INFO] Projecting ATAC data into TRAINING LSI space...\n")
 
+  # Counts of the split as a sparse matrix
   Xc <- GetAssayData(seurat_obj_split, assay = assay, layer = "counts")
   if (!inherits(Xc, "dgCMatrix")) {
     Xc <- as(Xc, "dgCMatrix")
@@ -396,44 +414,53 @@ z_apply_cols <- function(M, mu, sd) {
 
 # Build k-NN smoothing matrix
 build_knn_smooth <- function(scores, cell_names, k_smooth = 20, seed = 1) {
+  # Neighbors per cell: k - 1 others plus the cell itself, at most n - 1
   set.seed(seed)
   n <- nrow(scores)
   total_k <- k_smooth
   k_use <- max(1, min(total_k - 1, n - 1))
   
+  # One cell: identity matrix
   if (n <= 1) {
     warning(sprintf("Too few cells (%d) for k-NN smoothing. Using identity.", n))
     return(sparseMatrix(i = 1, j = 1, x = 1, dims = c(n, n), dimnames = list(cell_names, cell_names)))
   }
   
+  # k nearest neighbors (with self) in the score space
   nn <- RANN::nn2(data = scores, query = scores, k = k_use + 1, searchtype = "standard")
   idx <- nn$nn.idx
   total_k_eff <- k_use + 1
   weight  <- 1 / total_k_eff
   
+  # Column j of A holds weight 1/k for each neighbor of cell j (smoothed = counts %*% A)
   i_idx <- as.vector(t(idx))
   j_idx <- rep(seq_len(n), each = total_k_eff)
   x_vals <- rep(weight, length(i_idx))
   
   A <- sparseMatrix(i = i_idx, j = j_idx, x = x_vals, dims = c(n, n), dimnames = list(cell_names, cell_names))
   
+  # Row and column names must be the cells in order
   stopifnot(identical(rownames(A), cell_names), identical(colnames(A), cell_names))
   A
 }
 
 # Apply k-NN smoothing to expression
 smooth_expression <- function(rna_counts, atac_counts, A_smooth) {
+  # Neighbor-averaged counts of both modalities
   rna_smoothed <- rna_counts %*% A_smooth
   atac_smoothed <- atac_counts %*% A_smooth
   
+  # RNA: CPM of the smoothed counts, then log1p
   rna_lib <- Matrix::colSums(rna_smoothed)
   rna_cpm <- t(t(rna_smoothed) / (rna_lib + 1e-8)) * 1e6
   rna_log1p <- log1p(rna_cpm)
   
+  # ATAC: CPM of the smoothed counts, then log1p
   atac_lib <- Matrix::colSums(atac_smoothed)
   atac_cpm <- t(t(atac_smoothed) / (atac_lib + 1e-8)) * 1e6
   atac_log1p <- log1p(atac_cpm)
   
+  # Smoothed RNA (log1p, library size) and ATAC (counts, library size, log1p)
   list(
     rna_log1p = rna_log1p,
     rna_lib = rna_lib,
@@ -446,6 +473,7 @@ smooth_expression <- function(rna_counts, atac_counts, A_smooth) {
 # Smooth only selected RNA genes. Used by target-specific sensitivity mode to
 # avoid writing 100 duplicated full RNA matrices.
 smooth_rna_expression <- function(rna_counts, A_smooth, genes = NULL) {
+  # Requested genes only (error if any missing), cells in the order of the smoothing matrix
   if (!is.null(genes)) {
     genes <- unique(as.character(genes))
     missing_genes <- setdiff(genes, rownames(rna_counts))
@@ -458,6 +486,7 @@ smooth_rna_expression <- function(rna_counts, A_smooth, genes = NULL) {
     rna_counts <- rna_counts[, colnames(A_smooth), drop = FALSE]
   }
 
+  # Smoothed counts; CPM; log1p
   rna_smoothed <- rna_counts %*% A_smooth
   rna_lib <- Matrix::colSums(rna_smoothed)
   rna_cpm <- t(t(rna_smoothed) / (rna_lib + 1e-8)) * 1e6
@@ -473,6 +502,7 @@ smooth_rna_expression <- function(rna_counts, A_smooth, genes = NULL) {
 # Smooth only selected ATAC peaks. Used by target-specific sensitivity mode to
 # avoid writing 100 duplicated full ATAC matrices.
 smooth_atac_expression <- function(atac_counts, A_smooth, peaks = NULL) {
+  # Requested peaks only (error if any missing), cells in the order of the smoothing matrix
   if (!is.null(peaks)) {
     peaks <- unique(as.character(peaks))
     missing_peaks <- setdiff(peaks, rownames(atac_counts))
@@ -485,6 +515,7 @@ smooth_atac_expression <- function(atac_counts, A_smooth, peaks = NULL) {
     atac_counts <- atac_counts[, colnames(A_smooth), drop = FALSE]
   }
 
+  # Smoothed counts; CPM; log1p
   atac_smoothed <- atac_counts %*% A_smooth
   atac_lib <- Matrix::colSums(atac_smoothed)
   atac_cpm <- t(t(atac_smoothed) / (atac_lib + 1e-8)) * 1e6
@@ -508,6 +539,7 @@ cat(sprintf("[CONFIG] Combined smoothing: %s\n", COMBINED_SMOOTHING))
 
 # Smooth RNA and ATAC counts for one split according to COMBINED_SMOOTHING
 smooth_modalities <- function(rna_counts, atac_counts, A_joint, rna_scores, atac_scores_z, cell_names) {
+  # RNA graph over RNA PCs
   A_rna <- build_knn_smooth(rna_scores, cell_names, k_smooth = k_neighbors, seed = seed)
   if (COMBINED_SMOOTHING == "joint") {
     # Predictors over joint neighbours
@@ -516,6 +548,7 @@ smooth_modalities <- function(rna_counts, atac_counts, A_joint, rna_scores, atac
     joint$target_rna_log1p <- smooth_rna_expression(rna_counts, A_rna)$rna_log1p
     return(joint)
   }
+  # Per-modality: ATAC graph over z-scored LSI; each modality smoothed over its own graph
   A_atac <- build_knn_smooth(atac_scores_z, cell_names, k_smooth = k_neighbors, seed = seed)
   rna <- smooth_rna_expression(rna_counts, A_rna)
   atac <- smooth_atac_expression(atac_counts, A_atac)
@@ -528,6 +561,7 @@ smooth_modalities <- function(rna_counts, atac_counts, A_joint, rna_scores, atac
   )
 }
 
+# Value made safe for a folder name (only letters, digits, _ . -)
 sanitize_path_component <- function(x) {
   safe <- gsub("[^A-Za-z0-9_.-]", "_", x)
   safe <- gsub("_+", "_", safe)
@@ -538,12 +572,14 @@ sanitize_path_component <- function(x) {
   safe
 }
 
+# Non-empty unique lines of a gene list file
 read_gene_list_file <- function(path_value) {
   path_value <- path.expand(path_value)
   genes <- trimws(readLines(path_value, warn = FALSE))
   unique(genes[nzchar(genes)])
 }
 
+# Target gene sets of the run (HVG, random), each from its file; error if a file is missing or none is active
 load_target_gene_sets_for_metacells <- function() {
   gene_sets <- list()
   if (exists("USE_HVG_TARGETS", inherits = TRUE) && isTRUE(USE_HVG_TARGETS)) {
@@ -567,6 +603,7 @@ load_target_gene_sets_for_metacells <- function() {
     stop("TARGET_SPECIFIC_METACELLS requested, but no active target gene sets were resolved")
   }
 
+  # Optional cap on targets per set (TARGET_SPECIFIC_MAX_TARGETS)
   max_targets <- if (exists("TARGET_SPECIFIC_MAX_TARGETS", inherits = TRUE)) {
     suppressWarnings(as.integer(TARGET_SPECIFIC_MAX_TARGETS))
   } else {
@@ -579,6 +616,7 @@ load_target_gene_sets_for_metacells <- function() {
   gene_sets
 }
 
+# Gene annotation from the ATAC assay; otherwise from EnsDb with UCSC chromosome names
 get_gene_annotation_for_target_specific <- function(seurat_obj) {
   gene_annotation <- tryCatch(
     Annotation(seurat_obj[["ATAC"]]),
@@ -609,6 +647,7 @@ get_gene_annotation_for_target_specific <- function(seurat_obj) {
 }
 
 build_target_peak_map <- function(seurat_obj, seurat_train, target_genes) {
+  # Annotation of the target genes only; error if none
   gene_annotation <- get_gene_annotation_for_target_specific(seurat_obj)
   gene_annotation <- gene_annotation[gene_annotation$gene_name %in% target_genes]
 
@@ -619,6 +658,7 @@ build_target_peak_map <- function(seurat_obj, seurat_train, target_genes) {
   # One gene-level range per target gene
   gene_annotation <- collapse_to_gene_ranges(gene_annotation)
 
+  # Peak ranges named by peak
   peak_ranges <- granges(seurat_obj[["ATAC"]])
   peak_names <- names(peak_ranges)
   if (is.null(peak_names)) {
@@ -635,15 +675,18 @@ build_target_peak_map <- function(seurat_obj, seurat_train, target_genes) {
   cat(sprintf("Target-specific ATAC peak universe: %d total peaks (no extra peak filter)\n",
               length(window_peak_indices)))
 
+  # TSS windows of +/- GENE_WINDOW_KB
   window_bp <- GENE_WINDOW_KB * 1000
   gene_windows <- resize(gene_annotation, width = 1, fix = "start")
   gene_windows <- promoters(gene_windows, upstream = window_bp, downstream = window_bp)
 
+  # Peaks overlapping each window; error if none
   overlaps <- findOverlaps(peak_ranges_window, gene_windows)
   if (length(overlaps) == 0) {
     stop("No ATAC peaks overlapped target-gene windows for target-specific combined metacells")
   }
 
+  # Peaks per gene; genes with at least MIN_PEAKS_PER_GENE peaks kept
   gene_to_peaks <- split(
     peak_names[window_peak_indices[queryHits(overlaps)]],
     gene_windows$gene_name[subjectHits(overlaps)]
@@ -657,6 +700,7 @@ build_target_peak_map <- function(seurat_obj, seurat_train, target_genes) {
                  MIN_PEAKS_PER_GENE))
   }
 
+  # Genes kept and peaks per gene
   cat(sprintf("Target-specific peak map: %d genes with >=%d peaks\n",
               length(gene_to_peaks), MIN_PEAKS_PER_GENE))
   cat(sprintf("  Peaks/gene median: %.0f, range: [%d, %d]\n",
@@ -685,6 +729,7 @@ save_target_specific_combined_split <- function(split_name, seurat_split, split_
                                                 atac_scores_split, genes_to_smooth,
                                                 peaks_to_smooth, target_gene,
                                                 gene_set, target_dir) {
+  # Normalized RNA of the split; RNA and ATAC counts as sparse matrices
   DefaultAssay(seurat_split) <- "RNA"
   seurat_split <- normalize_rna(seurat_split)
 
@@ -702,6 +747,7 @@ save_target_specific_combined_split <- function(split_name, seurat_split, split_
     ac <- GetAssayData(seurat_split, assay = "ATAC", layer = "counts")
   }
 
+  # RNA PCs of the split from the training fit; z-scored with training means and SDs; joint RNA + ATAC space
   rna_scores_split <- project_rna_pca(seurat_split, train_transforms$rna_fit)
   rownames(rna_scores_split) <- split_cells
   rna_split_z <- z_apply_cols(
@@ -711,10 +757,12 @@ save_target_specific_combined_split <- function(split_name, seurat_split, split_
   )
   joint_split <- cbind(rna_split_z, atac_split_z)
 
+  # Smoothing graphs of the split; selected genes and peaks smoothed
   graphs_split <- build_target_specific_graphs(rna_scores_split, atac_split_z, joint_split, split_cells)
   smoothed_rna <- smooth_rna_expression(rc, graphs_split$rna, genes = genes_to_smooth)
   smoothed_atac <- smooth_atac_expression(ac, graphs_split$atac, peaks = peaks_to_smooth)
 
+  # Smoothed matrices, embeddings and settings of the split saved as smoothed_<split>.rds
   split_output <- list(
     rna_log1p = smoothed_rna$rna_log1p,
     rna_lib = smoothed_rna$rna_lib,
@@ -744,10 +792,12 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
   cat("RNA PCA is rebuilt per target with that target excluded; ATAC LSI is shared.\n")
   cat("Only target-needed RNA genes and ATAC window peaks are smoothed/saved.\n\n")
 
+  # Only for the pca_lsi reduction
   if (!identical(DIM_REDUCTION_METHOD, "pca_lsi")) {
     stop("TARGET_SPECIFIC_METACELLS is currently implemented only for DIM_REDUCTION_METHOD='pca_lsi'")
   }
 
+  # Target sets; all targets; peak map of the targets with annotation and enough peaks
   gene_sets <- load_target_gene_sets_for_metacells()
   all_targets <- unique(unlist(gene_sets, use.names = FALSE))
   all_gene_names <- rownames(seurat_train[["RNA"]])
@@ -757,9 +807,11 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
     target_genes = intersect(all_targets, all_gene_names)
   )
 
+  # Output folder target_specific/
   target_root <- file.path(OUTPUT_METACELLS_DIR, "target_specific")
   dir.create(target_root, recursive = TRUE, showWarnings = FALSE)
 
+  # Training HVG ranking (vst); the top N_HVG_FEATURES are the predictor pool
   cat("Computing training HVG ranking for predictor selection...\n")
   hvg_rank_obj <- normalize_rna(seurat_train)
   hvg_rank_obj <- FindVariableFeatures(
@@ -773,6 +825,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
   cat(sprintf("  PCA ranking genes: %d\n", length(hvg_rank)))
   cat(sprintf("  Model HVG predictor pool: %d\n", length(top_hvg_features)))
 
+  # Shared ATAC LSI from training cells; z-scored training scores
   cat("\nBuilding shared ATAC LSI from training data...\n")
   atac_fit <- build_atac_lsi_signac(seurat_train, assay = "ATAC", ncomp = PCA_DIMS)
   atac_scores_train <- atac_fit$train_scores
@@ -780,6 +833,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
   atac_zs <- z_fit_cols(atac_scores_train)
   atac_train_z <- z_apply_cols(atac_scores_train, atac_zs$mu, atac_zs$sd)
 
+  # Validation and test ATAC LSI projected once and cached (raw and z-scored)
   split_atac_cache <- list()
   for (split_name in c("validation", "test")) {
     split_cells <- colnames(seurat_obj)[seurat_obj$data_split == split_name]
@@ -798,6 +852,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
     )
   }
 
+  # LSI summary saved with each target; index rows of the outputs
   atac_fit_summary <- list(
     n_components = atac_fit$n_components,
     n_lsi_features = nrow(atac_fit$feature_loadings),
@@ -806,6 +861,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
   index_rows <- list()
 
   for (set_name in names(gene_sets)) {
+    # Targets of the set present in the RNA data and in the peak map
     set_targets <- intersect(gene_sets[[set_name]], all_gene_names)
     missing_targets <- setdiff(gene_sets[[set_name]], all_gene_names)
     if (length(missing_targets) > 0) {
@@ -818,6 +874,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
       next
     }
 
+    # Folder-safe target names; error on a collision
     safe_names <- vapply(set_targets, sanitize_path_component, character(1))
     if (anyDuplicated(safe_names)) {
       stop("Target-specific path-name collision in ", set_name,
@@ -826,10 +883,12 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
 
     cat(sprintf("\n>>> %s: processing %d target genes <<<\n",
                 set_name, length(set_targets)))
+    # Set folder
     set_root <- file.path(target_root, set_name)
     dir.create(set_root, recursive = TRUE, showWarnings = FALSE)
 
     for (i in seq_along(set_targets)) {
+      # One folder per target
       target_gene <- set_targets[[i]]
       safe_gene <- safe_names[[i]]
       target_dir <- file.path(set_root, safe_gene)
@@ -837,10 +896,12 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
 
       cat(sprintf("  [%d/%d] %s\n", i, length(set_targets), target_gene))
 
+      # Predictors: HVG pool without the target; genes and peaks to smooth
       predictor_genes <- intersect(setdiff(top_hvg_features, target_gene), all_gene_names)
       genes_to_smooth <- unique(c(predictor_genes, target_gene))
       peaks_to_smooth <- unique(target_peak_map[[target_gene]])
 
+      # RNA PCA refit on training cells with the target excluded; error if it remains
       rna_fit <- build_rna_pca_fit(
         seurat_train,
         pca_dims = PCA_DIMS,
@@ -853,10 +914,12 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
         stop("Target gene remained in target-specific RNA PCA feature set: ", target_gene)
       }
 
+      # z-scored training RNA PCs; joint space with ATAC
       rna_zs <- z_fit_cols(rna_scores_train)
       rna_train_z <- z_apply_cols(rna_scores_train, rna_zs$mu, rna_zs$sd)
       joint_train <- cbind(rna_train_z, atac_train_z)
 
+      # Training graphs; selected genes and peaks smoothed
       graphs_train <- build_target_specific_graphs(rna_scores_train, atac_train_z, joint_train, train_cells)
       rna_counts_train <- GetAssayData(seurat_train, assay = "RNA", layer = "counts")
       atac_counts_train <- GetAssayData(seurat_train, assay = "ATAC", layer = "counts")
@@ -867,9 +930,11 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
         atac_counts_train, graphs_train$atac, peaks = peaks_to_smooth
       )
 
+      # Training scores dropped from the saved fit
       rna_fit_for_save <- rna_fit
       rna_fit_for_save$train_scores <- NULL
 
+      # Transforms and settings of this target saved as train_transforms.rds
       train_transforms <- list(
         rna_fit = rna_fit_for_save,
         atac_fit_summary = atac_fit_summary,
@@ -888,6 +953,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
       )
       saveRDS(train_transforms, file.path(target_dir, "train_transforms.rds"))
 
+      # Smoothed training matrices, embeddings and settings saved as smoothed_train.rds
       train_output <- list(
         rna_log1p = smoothed_rna$rna_log1p,
         rna_lib = smoothed_rna$rna_lib,
@@ -912,6 +978,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
       )
       saveRDS(train_output, file.path(target_dir, "smoothed_train.rds"))
 
+      # Validation and test smoothed with the same target-specific fit
       for (split_name in c("validation", "test")) {
         split_cells <- split_atac_cache[[split_name]]$cells
         seurat_split <- seurat_obj[, split_cells]
@@ -930,6 +997,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
         )
       }
 
+      # Index row: target, folder and feature counts
       index_rows[[length(index_rows) + 1]] <- data.frame(
         gene_set = set_name,
         target_gene = target_gene,
@@ -945,6 +1013,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
     }
   }
 
+  # Index of all targets saved as target_specific_index.csv
   if (length(index_rows) == 0) {
     stop("No target-specific combined metacell outputs were created")
   }
@@ -960,6 +1029,7 @@ run_target_specific_combined_metacells <- function(seurat_obj, seurat_train, tra
 # ============================================================================
 cat("\n=== Processing TRAINING data ===\n\n")
 
+# Training cells
 train_cells <- colnames(seurat_obj)[seurat_obj$data_split == "train"]
 seurat_train <- seurat_obj[, train_cells]
 
@@ -980,6 +1050,7 @@ if (!inherits(ac, "dgCMatrix")) {
 
 cat(sprintf("Genes: %d, Peaks: %d\n", nrow(seurat_train[["RNA"]]), nrow(seurat_train[["ATAC"]])))
 
+# Target-specific mode runs instead of the standard one and ends the step
 if (exists("TARGET_SPECIFIC_METACELLS", inherits = TRUE) &&
     isTRUE(TARGET_SPECIFIC_METACELLS)) {
   run_target_specific_combined_metacells(seurat_obj, seurat_train, train_cells)
@@ -992,6 +1063,7 @@ if (exists("TARGET_SPECIFIC_METACELLS", inherits = TRUE) &&
 
 # Build RNA PCA from training data
 cat("\n[INFO] Building RNA PCA from training data...\n")
+# RNA PCA fit on training cells
 rna_fit <- build_rna_pca_fit(seurat_train, pca_dims = pca_dims, nfeatures = n_variable_features)
 rna_scores_train <- rna_fit$train_scores
 rownames(rna_scores_train) <- train_cells
@@ -1000,6 +1072,7 @@ cat(sprintf("RNA PCA: %d variable genes, %d components\n", length(rna_fit$vf), n
 
 # Build ATAC LSI from training data
 cat("\n[INFO] Building ATAC LSI from training data...\n")
+# ATAC LSI fit on training cells
 atac_fit <- build_atac_lsi_signac(seurat_train, assay = "ATAC", ncomp = pca_dims)
 atac_scores_train <- atac_fit$train_scores
 rownames(atac_scores_train) <- train_cells
@@ -1020,8 +1093,10 @@ cat(sprintf("Joint space: %d cells × %d dimensions\n", nrow(joint_train), ncol(
 
 # Build k-NN smoothing matrix for TRAINING
 cat(sprintf("\n[INFO] Building k-NN smoothing matrix (k=%d) for training...\n", k_neighbors))
+# Joint-space graph (used for the predictors in "joint" mode; per-modality graphs are built in smooth_modalities)
 A_smooth_train <- build_knn_smooth(joint_train, train_cells, k_smooth = k_neighbors, seed = seed)
 
+# Neighbors per cell
 neighbors_per_cell <- Matrix::rowSums(A_smooth_train > 0)
 cat(sprintf("k-NN stats: mean=%.1f, min=%d, max=%d neighbors per cell\n",
             mean(neighbors_per_cell), min(neighbors_per_cell), max(neighbors_per_cell)))
@@ -1031,11 +1106,13 @@ cat("\n[INFO] Smoothing training expression...\n")
 rna_counts_train <- GetAssayData(seurat_train, assay = "RNA", layer = "counts")
 atac_counts_train <- GetAssayData(seurat_train, assay = "ATAC", layer = "counts")
 
+# Smoothed training RNA and ATAC
 smoothed_train <- smooth_modalities(rna_counts_train, atac_counts_train, A_smooth_train,
                                     rna_scores_train, atac_train_z, train_cells)
 cat(sprintf("[OK] Training: %d cells smoothed (preserved all cells)\n", ncol(smoothed_train$rna_log1p)))
 
 # Save training transformation parameters
+# Training fits saved as train_transforms.rds
 train_transforms <- list(
   rna_fit = rna_fit,
   atac_fit = atac_fit,
@@ -1049,6 +1126,7 @@ saveRDS(train_transforms, file.path(OUTPUT_METACELLS_DIR, "train_transforms.rds"
 cat("[OK] Saved train_transforms.rds\n")
 
 # Save smoothed training data
+# Smoothed training matrices, embeddings and settings saved as smoothed_train.rds
 train_output <- list(
   rna_log1p = smoothed_train$rna_log1p,
   target_rna_log1p = smoothed_train$target_rna_log1p,
@@ -1079,6 +1157,7 @@ train_transforms <- readRDS(file.path(OUTPUT_METACELLS_DIR, "train_transforms.rd
 for (split_name in c("validation", "test")) {
   cat(sprintf("\n--- Processing %s ---\n", toupper(split_name)))
   
+  # Cells of the split
   split_cells <- colnames(seurat_obj)[seurat_obj$data_split == split_name]
   seurat_split <- seurat_obj[, split_cells]
   
@@ -1088,6 +1167,7 @@ for (split_name in c("validation", "test")) {
   DefaultAssay(seurat_split) <- "RNA"
   seurat_split <- normalize_rna(seurat_split)
   
+  # RNA and ATAC counts as sparse matrices
   rc <- GetAssayData(seurat_split, assay = "RNA", layer = "counts")
   if (!inherits(rc, "dgCMatrix")) {
     seurat_split <- SetAssayData(seurat_split, assay = "RNA", layer = "counts", new.data = as(rc, "dgCMatrix"))
@@ -1123,6 +1203,7 @@ for (split_name in c("validation", "test")) {
   cat(sprintf("[INFO] Building k-NN within %s cells (k=%d, no training data)...\n", split_name, k_neighbors))
   A_smooth_split <- build_knn_smooth(joint_split, split_cells, k_smooth = k_neighbors, seed = seed)
   
+  # Neighbors per cell
   neighbors_per_cell <- Matrix::rowSums(A_smooth_split > 0)
   cat(sprintf("k-NN stats: mean=%.1f, min=%d, max=%d neighbors\n",
               mean(neighbors_per_cell), min(neighbors_per_cell), max(neighbors_per_cell)))
@@ -1137,6 +1218,7 @@ for (split_name in c("validation", "test")) {
   cat(sprintf("[OK] %s: %d cells smoothed (preserved all cells)\n", split_name, ncol(smoothed_split$rna_log1p)))
 
   # Save smoothed (metacell) data
+  # Smoothed matrices, embeddings and settings of the split saved as smoothed_<split>.rds
   split_output <- list(
     rna_log1p = smoothed_split$rna_log1p,
     target_rna_log1p = smoothed_split$target_rna_log1p,
@@ -1174,6 +1256,7 @@ if (!dir.exists(plots_dir)) {
 }
 
 # Load all smoothed (metacell) data for plotting
+# Smoothed outputs of all splits, read back for the plots
 smoothed_train <- readRDS(file.path(OUTPUT_METACELLS_DIR, "smoothed_train.rds"))
 smoothed_val <- readRDS(file.path(OUTPUT_METACELLS_DIR, "smoothed_validation.rds"))
 smoothed_test <- readRDS(file.path(OUTPUT_METACELLS_DIR, "smoothed_test.rds"))
@@ -1195,6 +1278,7 @@ if (requireNamespace("uwot", quietly = TRUE)) {
     smoothed_test$joint_space
   )
   
+  # Split label of each row
   all_splits <- c(
     rep("train", nrow(smoothed_train$joint_space)),
     rep("validation", nrow(smoothed_val$joint_space)),
@@ -1206,6 +1290,7 @@ if (requireNamespace("uwot", quietly = TRUE)) {
   umap_coords <- uwot::umap(all_joint, n_neighbors = 15, min_dist = 0.3, 
                             n_components = 2, verbose = FALSE)
   
+  # UMAP coordinates with split labels
   umap_df <- data.frame(
     UMAP1 = umap_coords[, 1],
     UMAP2 = umap_coords[, 2],
@@ -1223,6 +1308,7 @@ if (requireNamespace("uwot", quietly = TRUE)) {
     theme(legend.position = "bottom") +
     guides(color = guide_legend(override.aes = list(size = 3, alpha = 1)))
   
+  # Saved as PNG and PDF
   save_plot(p1a, file.path(plots_dir, "01_umap_joint_space_by_split"), 
                         width = 8, height = 7)
   cat("  ✓ Saved UMAP by split (PNG + PDF)\n")
@@ -1252,6 +1338,7 @@ cat("Creating PCA/LSI variance plots...\n")
 
 # Get variance from PCA (if available in fit)
 if (!is.null(train_transforms$rna_fit$train_scores)) {
+  # Variance of each training PC: percentage and cumulative percentage
   pca_var <- apply(train_transforms$rna_fit$train_scores, 2, var)
   pca_var_pct <- 100 * pca_var / sum(pca_var)
   pca_cumvar <- cumsum(pca_var_pct)
@@ -1262,6 +1349,7 @@ if (!is.null(train_transforms$rna_fit$train_scores)) {
     Cumulative = pca_cumvar
   )
   
+  # Bars per component with the cumulative line
   p2a <- ggplot(pca_df, aes(x = PC)) +
     geom_bar(aes(y = Variance), stat = "identity", fill = "#56B4E9", alpha = 0.8) +
     geom_line(aes(y = Cumulative), color = "#D55E00", linewidth = 1) +
@@ -1282,6 +1370,7 @@ if (!is.null(train_transforms$rna_fit$train_scores)) {
 
 # LSI variance
 if (!is.null(train_transforms$atac_fit$train_scores)) {
+  # Variance of each training LSI component: percentage and cumulative percentage
   lsi_var <- apply(train_transforms$atac_fit$train_scores, 2, var)
   lsi_var_pct <- 100 * lsi_var / sum(lsi_var)
   lsi_cumvar <- cumsum(lsi_var_pct)
@@ -1292,6 +1381,7 @@ if (!is.null(train_transforms$atac_fit$train_scores)) {
     Cumulative = lsi_cumvar
   )
   
+  # Bars per component with the cumulative line
   p2b <- ggplot(lsi_df, aes(x = LSI)) +
     geom_bar(aes(y = Variance), stat = "identity", fill = "#009E73", alpha = 0.8) +
     geom_line(aes(y = Cumulative), color = "#D55E00", linewidth = 1) +
@@ -1315,6 +1405,7 @@ if (!is.null(train_transforms$atac_fit$train_scores)) {
 # ----------------------------------------------------------------------------
 cat("Creating split distribution plots...\n")
 
+# Cells per split and percentage
 split_counts <- data.frame(
   Split = c("train", "validation", "test"),
   Cells = c(length(smoothed_train$cells), 
@@ -1324,6 +1415,7 @@ split_counts <- data.frame(
 split_counts$Percentage <- 100 * split_counts$Cells / sum(split_counts$Cells)
 split_counts$Split <- factor(split_counts$Split, levels = c("train", "validation", "test"))
 
+# Bar per split labeled with count and percentage
 p3 <- ggplot(split_counts, aes(x = Split, y = Cells, fill = Split)) +
   geom_bar(stat = "identity", width = 0.7) +
   geom_text(aes(label = sprintf("%d\n(%.1f%%)", Cells, Percentage)), 
@@ -1360,6 +1452,7 @@ nn_test <- RANN::nn2(smoothed_test$joint_space, smoothed_test$joint_space,
 knn_dist_test <- nn_test$nn.dists[, -1]
 
 # Create distance dataframe (mean distance to k neighbors per cell)
+# Mean distance to the k neighbors per cell, by split
 dist_df <- data.frame(
   MeanDist = c(rowMeans(knn_dist_train), rowMeans(knn_dist_val), rowMeans(knn_dist_test)),
   Split = c(rep("train", nrow(knn_dist_train)), 
@@ -1368,6 +1461,7 @@ dist_df <- data.frame(
 )
 dist_df$Split <- factor(dist_df$Split, levels = c("train", "validation", "test"))
 
+# Violin and box per split
 p4 <- ggplot(dist_df, aes(x = Split, y = MeanDist, fill = Split)) +
   geom_violin(alpha = 0.7, trim = TRUE) +
   geom_boxplot(width = 0.15, fill = "white", outlier.size = 0.5) +
@@ -1392,10 +1486,12 @@ set.seed(seed)
 sample_genes <- sample(rownames(smoothed_train$rna_log1p), min(1000, nrow(smoothed_train$rna_log1p)))
 
 # Get original (unsmoothed) data for comparison
+# Unsmoothed training RNA as log1p(CPM) for comparison
 rna_original_train <- GetAssayData(seurat_obj[, smoothed_train$cells], assay = "RNA", layer = "counts")
 rna_original_train <- log1p(t(t(rna_original_train) / (Matrix::colSums(rna_original_train) + 1e-8)) * 1e6)
 
 # Calculate variance per gene
+# Per-gene variance before and after smoothing
 var_original <- apply(rna_original_train[sample_genes, ], 1, var)
 var_smoothed <- apply(smoothed_train$rna_log1p[sample_genes, ], 1, var)
 
@@ -1404,6 +1500,7 @@ var_df <- data.frame(
   Smoothed = var_smoothed
 )
 
+# Variance before vs after, with the diagonal
 p5a <- ggplot(var_df, aes(x = Original, y = Smoothed)) +
   geom_point(alpha = 0.3, size = 1, color = "#0072B2") +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "#D55E00", linewidth = 0.8) +
@@ -1419,9 +1516,11 @@ save_plot(p5a, file.path(plots_dir, "07_smoothing_variance_comparison"),
 cat("  ✓ Saved smoothing variance comparison (PNG + PDF)\n")
 
 # Variance reduction histogram
+# Variance reduction (%) per gene
 var_reduction <- (var_original - var_smoothed) / var_original * 100
 var_red_df <- data.frame(Reduction = var_reduction[is.finite(var_reduction)])
 
+# Histogram with the median marked
 p5b <- ggplot(var_red_df, aes(x = Reduction)) +
   geom_histogram(bins = 50, fill = "#0072B2", color = "white", alpha = 0.8) +
   geom_vline(xintercept = median(var_red_df$Reduction), color = "#D55E00", 
@@ -1448,6 +1547,7 @@ cat("Creating additional original vs smoothed comparison plots...\n")
 top_var_genes <- names(sort(var_original, decreasing = TRUE))[1:6]
 
 scatter_list <- list()
+# Original vs smoothed per cell, one panel per gene
 for (i in seq_along(top_var_genes)) {
   gene <- top_var_genes[i]
   gene_df <- data.frame(
@@ -1463,6 +1563,7 @@ for (i in seq_along(top_var_genes)) {
 }
 
 # Combine into grid
+# Panels in a 3 x 2 grid with a title row
 p5c <- cowplot::plot_grid(plotlist = scatter_list, ncol = 3, nrow = 2)
 p5c <- cowplot::plot_grid(
   cowplot::ggdraw() + cowplot::draw_label("Original vs Smoothed Expression: Top Variable Genes", 
@@ -1476,11 +1577,13 @@ cat("  ✓ Saved original vs smoothed top genes scatter (PNG + PDF)\n")
 
 # PLOT 5d: Density comparison for expression distributions
 # Sample 3 genes: high, medium, low variance
+# Genes of high, medium and low variance
 sorted_var <- sort(var_original, decreasing = TRUE)
 gene_high <- names(sorted_var)[1]
 gene_med <- names(sorted_var)[floor(length(sorted_var)/2)]
 gene_low <- names(sorted_var)[length(sorted_var) - 10]  # Avoid zero-variance genes
 
+# Expression of the three genes before and after smoothing
 density_df <- rbind(
   data.frame(
     Expression = as.numeric(rna_original_train[gene_high, ]),
@@ -1514,11 +1617,13 @@ density_df <- rbind(
   )
 )
 
+# Facet labels with the variance level
 density_df$Gene <- factor(density_df$Gene, levels = c(gene_high, gene_med, gene_low),
                           labels = c(paste0(gene_high, "\n(High var)"),
                                      paste0(gene_med, "\n(Med var)"),
                                      paste0(gene_low, "\n(Low var)")))
 
+# Density per gene, original vs smoothed
 p5d <- ggplot(density_df, aes(x = Expression, fill = Type, color = Type)) +
   geom_density(alpha = 0.4, linewidth = 0.8) +
   facet_wrap(~Gene, scales = "free", ncol = 3) +
@@ -1535,6 +1640,7 @@ save_plot(p5d, file.path(plots_dir, "08b_expression_density_comparison"),
 cat("  ✓ Saved expression density comparison (PNG + PDF)\n")
 
 # PLOT 5e: Zero proportion before/after smoothing
+# Share of zero values per gene before and after smoothing
 zero_prop_original <- rowMeans(rna_original_train[sample_genes, ] == 0)
 zero_prop_smoothed <- rowMeans(smoothed_train$rna_log1p[sample_genes, ] == 0)
 
@@ -1543,6 +1649,7 @@ zero_df <- data.frame(
   Smoothed = zero_prop_smoothed
 )
 
+# Zero share before vs after, with the diagonal and the mean shares
 p5e <- ggplot(zero_df, aes(x = Original, y = Smoothed)) +
   geom_point(alpha = 0.3, size = 1, color = "#009E73") +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "#D55E00", linewidth = 0.8) +
@@ -1560,6 +1667,7 @@ save_plot(p5e, file.path(plots_dir, "08c_dropout_reduction"),
 cat("  ✓ Saved dropout reduction plot (PNG + PDF)\n")
 
 # PLOT 5f: Mean expression preservation check
+# Mean per gene before and after smoothing; their correlation
 mean_original <- rowMeans(rna_original_train[sample_genes, ])
 mean_smoothed <- rowMeans(smoothed_train$rna_log1p[sample_genes, ])
 
@@ -1570,6 +1678,7 @@ mean_df <- data.frame(
 
 cor_mean <- cor(mean_original, mean_smoothed)
 
+# Means before vs after, with the diagonal and a linear fit
 p5f <- ggplot(mean_df, aes(x = Original, y = Smoothed)) +
   geom_point(alpha = 0.3, size = 1, color = "#E69F00") +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "#D55E00", linewidth = 0.8) +
@@ -1594,6 +1703,7 @@ set.seed(seed)
 sample_cells <- sample(smoothed_train$cells, min(200, length(smoothed_train$cells)))
 
 # Get expression matrices
+# Expression of the 50 genes in the sampled cells, z-scored per gene
 orig_mat <- as.matrix(rna_original_train[top50_genes, sample_cells])
 smooth_mat <- as.matrix(smoothed_train$rna_log1p[top50_genes, sample_cells])
 
@@ -1602,6 +1712,7 @@ orig_scaled <- t(scale(t(orig_mat)))
 smooth_scaled <- t(scale(t(smooth_mat)))
 
 # Create heatmap data frames
+# Long format, one row per gene and cell, labeled original or smoothed
 orig_hm_df <- reshape2::melt(orig_scaled)
 colnames(orig_hm_df) <- c("Gene", "Cell", "Expression")
 orig_hm_df$Type <- "Original"
@@ -1616,6 +1727,7 @@ hm_df$Type <- factor(hm_df$Type, levels = c("Original", "Smoothed"))
 # Clip extreme values for visualization
 hm_df$Expression <- pmax(pmin(hm_df$Expression, 3), -3)
 
+# Tiles per gene and cell, original and smoothed side by side
 p5g <- ggplot(hm_df, aes(x = Cell, y = Gene, fill = Expression)) +
   geom_tile() +
   facet_wrap(~Type, ncol = 2) +
@@ -1642,17 +1754,20 @@ cat("Creating RNA-ATAC correlation plots...\n")
 # Calculate correlation between RNA PCA and ATAC LSI (first few components)
 n_comp_plot <- min(5, pca_dims)
 
+# First components of RNA PCA and ATAC LSI; correlation of every pair
 rna_pca_train <- smoothed_train$rna_pca[, 1:n_comp_plot]
 atac_lsi_train <- smoothed_train$atac_lsi[, 1:n_comp_plot]
 
 cor_matrix <- cor(rna_pca_train, atac_lsi_train)
 
+# One row per PC-LSI pair
 cor_df <- expand.grid(
   RNA_PC = paste0("PC", 1:n_comp_plot),
   ATAC_LSI = paste0("LSI", 1:n_comp_plot)
 )
 cor_df$Correlation <- as.vector(cor_matrix)
 
+# Tiles labeled with the correlation
 p6 <- ggplot(cor_df, aes(x = RNA_PC, y = ATAC_LSI, fill = Correlation)) +
   geom_tile(color = "white", linewidth = 0.5) +
   geom_text(aes(label = sprintf("%.2f", Correlation)), size = 4, fontface = "bold") +
@@ -1674,6 +1789,7 @@ cat("  ✓ Saved RNA-ATAC correlation heatmap (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("Creating summary panel...\n")
 
+# Text of the parameter panel
 summary_text <- paste0(
   "METACELL CREATION PARAMETERS\n\n",
   "Dimensionality Reduction:\n",
@@ -1691,6 +1807,7 @@ summary_text <- paste0(
           length(smoothed_train$cells) + length(smoothed_val$cells) + length(smoothed_test$cells))
 )
 
+# Text-only plot of the parameters
 p7 <- ggplot() +
   annotate("text", x = 0.5, y = 0.5, label = summary_text, 
            hjust = 0.5, vjust = 0.5, size = 4, family = "mono") +
@@ -1707,6 +1824,7 @@ cat("  ✓ Saved summary parameters (PNG + PDF)\n")
 # ----------------------------------------------------------------------------
 cat("\nCreating combined PDF report...\n")
 
+# All plots in one PDF report
 cairo_pdf(file.path(plots_dir, "Step_030_Metacell_Report.pdf"), width = 10, height = 8)
 
 # Title page
@@ -1745,6 +1863,7 @@ cat("  - Combined report: Step_030_Metacell_Report.pdf\n")
 # COMPLETION MESSAGE (FINAL)
 # ============================================================================
 cat("\n")
+# Completion banner, parameters and outputs
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 030 COMPLETE\n")
 cat("=", rep("=", 70), "\n\n", sep = "")

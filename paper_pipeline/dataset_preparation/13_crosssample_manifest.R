@@ -12,6 +12,7 @@ source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE)
 
 suppressPackageStartupMessages({ library(readr); library(dplyr) })
 
+# Output folders, raw data folder, smallest cell type kept, and smallest population used for peak calling
 RESULTS <- RESULTS_ROOT
 PREP_DIR <- file.path(RESULTS, "DATASET_PREP_2026-11-04")
 PROCESSED_DIR <- file.path(RESULTS, "TARGETS1000_2026-10-22/scRNA_scATAC/data/processed")
@@ -35,8 +36,10 @@ SAMPLES <- list(
        keep_genes = file.path(PREP_DIR, "keep_genes/PBMC_10K_D1_reference_genes.txt"), config_from = "PBMC_10K_D1_All",
        cell_types = c(T_cells = "Tcells", Monocyte = "Mono", NK_cell = "NK", B_cell = "Bcell"))
 )
+# Create the barcode folder
 dir.create(file.path(PREP_DIR, "cells"), recursive = TRUE, showWarnings = FALSE)
 
+# One whole-tissue row and one row per cell type for each test sample
 rows <- list()
 for (s in SAMPLES) {
   labels <- read_tsv(s$labels, show_col_types = FALSE)
@@ -44,8 +47,10 @@ for (s in SAMPLES) {
   # Cell types of the reference with >= MIN_CELLS cells in the test sample
   types <- names(s$cell_types)[names(s$cell_types) %in% names(sizes)[sizes >= MIN_CELLS]]
   if (length(types) < length(s$cell_types)) cat("Below", MIN_CELLS, "cells in", s$tissue, ":", setdiff(names(s$cell_types), types), "\n")
+  # Raw matrix files of the sample, or empty when the source object's counts are used; stop if an input is missing
   raw <- if (nzchar(s$raw)) paste0(s$raw, c("matrix.mtx.gz", "features.tsv.gz", "barcodes.tsv.gz")) else c("", "", "")
   if (!all(file.exists(c(s$source, s$labels, s$keep_genes, raw[nzchar(raw)])))) stop("Missing input for ", s$tissue)
+  # Whole-tissue peaks, used by the cell-type rows
   tissue_peaks <- file.path(PROCESSED_DIR, "seurat_obj", s$tissue, "macs2", paste0(s$tissue, "_peaks.rds"))
   # Whole tissue: all cells of the source object
   rows[[length(rows) + 1]] <- tibble(dataset = s$tissue, reference = s$ref_tissue, genome = s$genome, n_cells = nrow(labels),
@@ -54,6 +59,7 @@ for (s in SAMPLES) {
                                      peak_call_min_cells = as.character(PEAK_CALL_MIN_CELLS), peaks_file = "",
                                      keep_genes_file = s$keep_genes, config_from = s$config_from, tissue = s$tissue)
   for (ct in types) {
+    # Context name and barcode file of the cell type
     context <- paste0(s$prefix, "_", s$cell_types[[ct]])
     in_type <- labels$celltype %in% ct
     cells_file <- file.path(PREP_DIR, "cells", paste0(context, ".txt"))
@@ -65,6 +71,7 @@ for (s in SAMPLES) {
                                        keep_genes_file = s$keep_genes, config_from = s$config_from, tissue = s$tissue)
   }
 }
+# Save and print the manifest
 manifest <- bind_rows(rows)
 write_tsv(manifest, file.path(PREP_DIR, "crosssample_manifest.tsv"), na = "")
 print(as.data.frame(manifest %>% select(dataset, reference, n_cells)))

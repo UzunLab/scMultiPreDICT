@@ -10,10 +10,13 @@
 # Usage: [AFTER=<jobid[:jobid]>] [MODELS="xgb"] [XPART=dense XMEM=700G XTIME=36:00:00] bash mlp_xgb_rna.sh <sample A> <sample B> [--submit]
 #        (dry run without --submit)
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Sample pair, optional --submit and models to run
 A=${1:?sample A}; B=${2:?sample B}; SUBMIT=${3:-}
 MODELS=${MODELS:-xgb mlp}
 has() { [[ " $MODELS " == *" $1 "* ]]; }
+# Code checkout, configs, RNA-only results and their feature, export, cross-sample and log folders
 C=${SCMP_REPO}
 CFG=${SCMP_RUNS_ROOT}/TARGETS1000/scRNA_only/configs
 R=${SCMP_RESULTS_ROOT}/TARGETS1000_2026-10-22/scRNA_only
@@ -23,6 +26,7 @@ CROSS=$R/results/models/CROSS_DATASET
 LOG=$R/logs/cross_mlp_xgb; mkdir -p "$LOG"
 PARAMS=pca/k20/hvg1000
 SUB=pca/rna_only/mode_refit/HVG
+# R and Python environments, MLP settings and optional dependency
 E=${SCMP_R_ENV}
 RS="LC_ALL=C.UTF-8 LANG=C.UTF-8 R_LIBS=$E/lib/R/library R_LIBS_USER=$E/lib/R/library R_LIBS_SITE= $E/bin/Rscript"
 PY=${SCMP_PYTORCH_PYTHON}
@@ -37,6 +41,7 @@ XMEM=${XMEM:-$(( big * 3 + 16 ))G}
 XPART=${XPART:-compute}; XTIME=${XTIME:-12:00:00}
 echo "$A <-> $B | features ${sa}G / ${sb}G | XGBoost memory $XMEM, partition $XPART, time $XTIME"
 
+# Submit with --submit, else print the command and return a placeholder ID
 run() { if [ "$SUBMIT" = --submit ]; then sbatch --parsable "$@"; else echo "[dry] sbatch $*" >&2; echo DRY; fi; }
 
 # Exports of both samples (skipped when present)
@@ -48,11 +53,14 @@ for s in "$A" "$B"; do
         --wrap="export SCMULTIPREDICT_CONFIG=$CFG/$s/config.R SCMULTIPREDICT_GENE_SET=HVG; $RS $C/rna_only/R/11_export_features_for_pytorch.R")
   echo "export $s: $j"; EXPJ+=("$j")
 done
+# MLP jobs wait for the exports, else for AFTER
 MDEP=$DEP
 if [ ${#EXPJ[@]} -gt 0 ]; then MDEP="--dependency=afterok:$(IFS=:; echo "${EXPJ[*]}")"; fi
 
+# Both directions
 for dir in "$A $B" "$B $A"; do
   set -- $dir; S=$1; T=$2; PAIR=${S}_to_${T}
+  # XGBoost unless left out or already done
   xo=$CROSS/XGBOOST/$PAIR/$SUB
   if ! has xgb; then :; elif [ -e "$xo" ]; then echo "XGBoost $PAIR: output exists, skipped"; else
     j=$(run -p $XPART -J cross_xgb_$PAIR -c 8 --mem=$XMEM -t $XTIME $DEP -o "$LOG/xgb_${PAIR}_%j.log" -e "$LOG/xgb_${PAIR}_%j.err" \
@@ -60,6 +68,7 @@ for dir in "$A $B" "$B $A"; do
                   --train-dataset $S --test-dataset $T --feature-arm rna_only --output-dir $xo --gene-set HVG --external-splits test --cores 8")
     echo "XGBoost $PAIR: $j"
   fi
+  # MLP unless left out or already done
   mo=$CROSS/MLP/$PAIR/$SUB
   if ! has mlp; then :; elif [ -e "$mo" ]; then echo "MLP $PAIR: output exists, skipped"; else
     j=$(run -p compute -J cross_mlp_$PAIR -c 8 --mem=32G -t 12:00:00 $MDEP -o "$LOG/mlp_${PAIR}_%j.log" -e "$LOG/mlp_${PAIR}_%j.err" \

@@ -5,7 +5,9 @@
 #   DGIdb latest release (interactions.tsv: drug-gene interactions)
 # Usage: bash 01_download_external_data.sh
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Output folders and the download log, with a header when the log is new
 DATA_DIR=${SCMP_DATA_ROOT}/CANCER_TARGET_RESOURCES
 LOG="$DATA_DIR/download_log.tsv"
 mkdir -p "$DATA_DIR/HPA_v23" "$DATA_DIR/DGIdb"
@@ -29,4 +31,5 @@ unzip -o -q "$DATA_DIR/HPA_v23/proteinatlas.tsv.zip" -d "$DATA_DIR/HPA_v23"
 # DGIdb drug-gene interactions, latest release on the download date
 fetch https://dgidb.org/data/latest/interactions.tsv "$DATA_DIR/DGIdb/interactions_$(date +%Y-%m-%d).tsv"
 
+# Print the log
 cat "$LOG"

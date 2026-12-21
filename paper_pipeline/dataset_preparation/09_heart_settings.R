@@ -6,6 +6,7 @@
 QC_ENCODE <- list(min_features_rna = 500, max_features_rna = 9000, max_percent_mt = 5, min_count_rna = 1000, max_count_rna = 40000,
                   min_count_atac = 2000, max_count_atac = 200000, max_nucleosome = 1.5, min_tss = 2)
 
+# Settings per tissue key: sample name, data and reference folders, QC thresholds, label groups and markers
 TISSUE_SETTINGS <- list(
   heart_rv = list(
     name = "HUMAN_HEART_RV",

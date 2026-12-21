@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_040: Gene-Specific Feature Extraction (scRNA-only, Automated)
+# Step 04: Gene-Specific Feature Extraction (scRNA-only)
 # ============================================================================
 # This script extracts HVG expression features for predicting target gene
 # expression. Uses RNA data only (no ATAC peaks).
@@ -49,11 +49,13 @@ if (!file.exists(config_path)) {
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# Metacell folder to read the smoothed splits from
 if (!exists("RNA_FEATURES_INPUT_DIR") && exists("OUTPUT_METACELLS_DIR")) {
   RNA_FEATURES_INPUT_DIR <- OUTPUT_METACELLS_DIR
 }
 RNA_FEATURES_INPUT_DIR <- path.expand(RNA_FEATURES_INPUT_DIR)
 
+# Define a fallback when the config has no print_output_directories()
 if (!exists("print_output_directories") || !is.function(print_output_directories)) {
   print_output_directories <- function() {
     cat("[INFO] Output directory summary not available in this config file.\n")
@@ -90,6 +92,7 @@ if (!exists("theme_pub") || !is.function(theme_pub)) {
 
 if (!exists("save_plot") || !is.function(save_plot)) {
   save_plot <- function(plot, filename, width = 7, height = 5, dpi = 600) {
+    # Output file names
     pdf_file <- paste0(filename, ".pdf")
     png_file <- paste0(filename, ".png")
     # Try to save PDF via Cairo where available
@@ -102,6 +105,7 @@ if (!exists("save_plot") || !is.function(save_plot)) {
     try({
       ggsave(png_file, plot = plot, width = width, height = height, dpi = dpi)
     }, silent = TRUE)
+    # Print the saved files
     cat(sprintf("Saved: %s, %s\n", pdf_file, png_file))
   }
 }
@@ -139,6 +143,7 @@ if (!dir.exists(plots_dir)) {
   dir.create(plots_dir, recursive = TRUE)
 }
 
+# Print the step banner, method and output folder
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 060: Feature Extraction (scRNA-only)\n")
@@ -147,6 +152,7 @@ cat("=", rep("=", 70), "\n\n", sep = "")
 cat(sprintf("Dimensionality Reduction Method: %s\n", DIM_REDUCTION_METHOD))
 cat(sprintf("Output directory: %s\n\n", OUTPUT_FEATURES_DIR))
 
+# Seed: SEED_FEATURES, else SEED_MODEL, else 123
 feature_seed <- if (exists("SEED_FEATURES", inherits = TRUE)) {
   as.integer(SEED_FEATURES)
 } else if (exists("SEED_MODEL", inherits = TRUE)) {
@@ -173,6 +179,7 @@ smoothed_train <- readRDS(file.path(RNA_FEATURES_INPUT_DIR, "smoothed_train.rds"
 smoothed_val <- readRDS(file.path(RNA_FEATURES_INPUT_DIR, "smoothed_validation.rds"))
 smoothed_test <- readRDS(file.path(RNA_FEATURES_INPUT_DIR, "smoothed_test.rds"))
 
+# Print the cells per split
 cat(sprintf("Train: %d cells\n", length(smoothed_train$cells)))
 cat(sprintf("Validation: %d cells\n", length(smoothed_val$cells)))
 cat(sprintf("Test: %d cells\n", length(smoothed_test$cells)))
@@ -182,8 +189,10 @@ cat(sprintf("Test: %d cells\n", length(smoothed_test$cells)))
 # Extract training cells only (always needed for fallback HVG computation)
 train_cells_for_hvg <- colnames(seurat_obj)[seurat_obj$data_split == "train"]
 seurat_train_subset <- seurat_obj[, train_cells_for_hvg]
+# Target gene sets to build: HVG, Random_genes or both
 model_gene_set <- if (exists("MODEL_GENE_SET")) MODEL_GENE_SET else "both"
 
+# Return an expanded path, or "" when the value is empty
 normalize_optional_path_local <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return("")
@@ -197,11 +206,14 @@ normalize_optional_path_local <- function(path_value) {
   path.expand(path_value)
 }
 
+# Target gene file: a resolved path if set, else the user file, else the auto-generated file
 resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use_gene_set) {
+  # Use the path already resolved by the config
   if (exists(resolved_var, inherits = TRUE)) {
     return(normalize_optional_path_local(get(resolved_var, inherits = TRUE)))
   }
 
+  # User-supplied and auto-generated file paths
   user_path <- if (exists(user_var, inherits = TRUE)) {
     normalize_optional_path_local(get(user_var, inherits = TRUE))
   } else {
@@ -213,6 +225,7 @@ resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use
     ""
   }
 
+  # The user file wins; the auto file is used when its set is requested or the file exists
   if (nzchar(user_path)) {
     return(user_path)
   }
@@ -223,11 +236,13 @@ resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use
   ""
 }
 
+# Print the number of training cells used
 cat(sprintf("Using %d training cells (excluding %d val + %d test cells)\n",
             length(train_cells_for_hvg),
             sum(seurat_obj$data_split == "validation"),
             sum(seurat_obj$data_split == "test")))
 
+# Empty placeholders for the gene lists
 all_hvgs <- NULL
 top_hvg_features <- NULL
 hvg_genes <- NULL
@@ -237,8 +252,10 @@ random_genes <- NULL
 # are computed from TRAINING data (no leakage) using FindVariableFeatures.
 use_hvg_targets <- model_gene_set %in% c("HVG", "both")
 use_random_targets <- model_gene_set %in% c("Random_genes", "both")
+# Cancer mode reads its own target gene files
 cancer_mode <- exists("ANALYSIS_MODE", inherits = TRUE) && identical(ANALYSIS_MODE, "cancer")
 
+# Paths of the HVG and random target gene files
 resolved_hvg_gene_file <- resolve_target_gene_file_local(
   "RESOLVED_HVG_GENE_FILE", "HVG_GENE_FILE", "AUTO_HVG_GENE_FILE", use_hvg_targets
 )
@@ -246,9 +263,11 @@ resolved_random_gene_file <- resolve_target_gene_file_local(
   "RESOLVED_RANDOM_GENE_FILE", "RANDOM_GENE_FILE", "AUTO_RANDOM_GENE_FILE", use_random_targets
 )
 
+# A set is used only when requested and its file exists
 hvg_present <- use_hvg_targets && nzchar(resolved_hvg_gene_file) && file.exists(resolved_hvg_gene_file)
 rand_present <- use_random_targets && nzchar(resolved_random_gene_file) && file.exists(resolved_random_gene_file)
 
+# Stop if no target list is available
 if (!hvg_present && !rand_present && !cancer_mode) {
   stop("No target gene list resolved. Provide HVG_GENE_FILE and/or RANDOM_GENE_FILE, or point INPUT_TARGET_GENES_DIR to combined pipeline outputs that contain the generated target-gene files.")
 }
@@ -265,14 +284,18 @@ seurat_train_subset <- FindVariableFeatures(
 all_hvgs <- VariableFeatures(seurat_train_subset)
 
 # Locate shared/R from REPO_DIR when the config sets it, otherwise relative to this script
+# Candidate shared/R folders
 shared_r_dir <- if (exists("REPO_DIR", inherits = TRUE)) file.path(REPO_DIR, "shared", "R") else character(0)
 shared_r_dir <- c(shared_r_dir, normalizePath(file.path(script_dir, c("../../shared/R", "../shared/R")), mustWork = FALSE))
+# First one that holds rna_predictor_utils.R
 predictor_utils <- file.path(shared_r_dir, "rna_predictor_utils.R")
 predictor_utils <- predictor_utils[file.exists(predictor_utils)][1]
 if (is.na(predictor_utils)) stop("RNA predictor utility not found under: ", paste(shared_r_dir, collapse = ", "))
 source(predictor_utils)
 
+# Predictor mode from the config, default "hvg"
 predictor_mode <- if (exists("RNA_PREDICTOR_MODE", inherits = TRUE)) RNA_PREDICTOR_MODE else "hvg"
+# Pick the RNA predictor genes on the training cells with the configured filters
 predictor_result <- resolve_rna_predictor_vocabulary(
   seurat_train = seurat_train_subset,
   smoothed_train_rna = smoothed_train$rna_log1p,
@@ -286,6 +309,7 @@ predictor_result <- resolve_rna_predictor_vocabulary(
   max_genes = if (exists("RNA_PREDICTOR_MAX_GENES", inherits = TRUE)) RNA_PREDICTOR_MAX_GENES else Inf,
   exclude_patterns = if (exists("RNA_PREDICTOR_EXCLUDE_PATTERNS", inherits = TRUE)) RNA_PREDICTOR_EXCLUDE_PATTERNS else character()
 )
+# Final predictor genes and the mode used
 top_hvg_features <- predictor_result$genes
 predictor_mode <- predictor_result$mode
 cat(sprintf("✓ Selected %d RNA predictors using mode '%s'\n", length(top_hvg_features), predictor_mode))
@@ -296,11 +320,13 @@ cat(sprintf("✓ Selected %d RNA predictors using mode '%s'\n", length(top_hvg_f
 vocab_file <- file.path(OUTPUT_FEATURES_DIR, "rna_predictor_vocabulary_ordered.txt")
 writeLines(top_hvg_features, vocab_file)
 cat(sprintf("✓ Saved ordered predictor vocabulary (%d genes): %s\n", length(top_hvg_features), vocab_file))
+# Save the predictor filtering summary
 write.csv(predictor_result$metrics,
           file.path(OUTPUT_FEATURES_DIR, "rna_predictor_filtering_summary.csv"),
           row.names = FALSE)
 
 # Load target gene lists (user-supplied)
+# Read the HVG target genes; stop if the resolved file is missing
 if (hvg_present) {
   tgt <- readLines(resolved_hvg_gene_file)
   tgt <- tgt[nchar(tgt) > 0]
@@ -310,6 +336,7 @@ if (hvg_present) {
   stop(sprintf("Resolved HVG gene file does not exist: %s", resolved_hvg_gene_file))
 }
 
+# Read the random target genes; stop if the resolved file is missing
 if (rand_present) {
   random_genes <- readLines(resolved_random_gene_file)
   random_genes <- unique(random_genes[nchar(random_genes) > 0])
@@ -319,9 +346,11 @@ if (rand_present) {
 }
 
 # Create list of gene sets to process (these are TARGET sets)
+# One entry per target set
 gene_sets <- list()
 if (!is.null(random_genes) && length(random_genes) > 0) gene_sets$Random_genes <- random_genes
 if (!is.null(hvg_genes) && length(hvg_genes) > 0) gene_sets$HVG <- hvg_genes
+# Cancer mode replaces them with one set per cancer target file, skipping comment lines
 if (cancer_mode) {
   gene_sets <- lapply(ACTIVE_TARGET_GENE_FILES, function(path) {
     genes <- trimws(readLines(path.expand(path), warn = FALSE))
@@ -329,6 +358,7 @@ if (cancer_mode) {
   })
 }
 
+# Print the size of each set
 cat(sprintf("\nTotal gene sets to process: %d\n", length(gene_sets)))
 for (set_name in names(gene_sets)) {
   cat(sprintf("  - %s: %d genes\n", set_name, length(gene_sets[[set_name]])))
@@ -343,6 +373,7 @@ geneset_colors <- setNames(colorblind_palette[seq_len(length(gene_sets))], names
 
 # Extract HVG expression features (excluding target gene)
 extract_hvg_features <- function(gene_name, hvg_list, smoothed_data) {
+  # Predictors: the RNA predictor genes minus the target itself, present in the data
   hvg_features <- setdiff(hvg_list, gene_name)
   all_gene_names <- rownames(smoothed_data$rna_log1p)
   hvg_features <- intersect(hvg_features, all_gene_names)
@@ -352,6 +383,7 @@ extract_hvg_features <- function(gene_name, hvg_list, smoothed_data) {
     return(NULL)
   }
   
+  # Cells x genes matrix of smoothed log1p values
   hvg_matrix <- smoothed_data$rna_log1p[hvg_features, , drop = FALSE]
   hvg_matrix <- t(hvg_matrix)  # cells × genes
   return(hvg_matrix)
@@ -359,6 +391,7 @@ extract_hvg_features <- function(gene_name, hvg_list, smoothed_data) {
 
 # Extract target gene expression
 extract_gene_expression <- function(gene_name, smoothed_data) {
+  # Return NULL if the gene is absent
   all_gene_names <- rownames(smoothed_data$rna_log1p)
   
   if (!gene_name %in% all_gene_names) {
@@ -366,6 +399,7 @@ extract_gene_expression <- function(gene_name, smoothed_data) {
     return(NULL)
   }
   
+  # Smoothed log1p values of the target gene
   expression <- smoothed_data$rna_log1p[gene_name, ]
   as.numeric(expression)
 }
@@ -373,6 +407,7 @@ extract_gene_expression <- function(gene_name, smoothed_data) {
 # ============================================================================
 # PROCESS EACH GENE SET
 # ============================================================================
+# Print the gene set banner
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("PROCESSING GENE SETS (RNA-ONLY)\n")
@@ -386,6 +421,7 @@ for (set_name in names(gene_sets)) {
               set_name, length(gene_sets[[set_name]])))
   cat(paste(rep("-", 70), collapse = ""), "\n")
   
+  # Target genes of this set
   target_genes <- gene_sets[[set_name]]
   
   # Create output directory for this gene set
@@ -406,6 +442,7 @@ for (set_name in names(gene_sets)) {
     if (length(missing_genes) > 10) cat("... and", length(missing_genes) - 10, "more\n")
   }
   
+  # Skip the set if no target is present
   if (length(valid_target_genes) == 0) {
     cat(sprintf("ERROR: No genes in %s set found in RNA data. Skipping.\n", set_name))
     next
@@ -416,6 +453,7 @@ for (set_name in names(gene_sets)) {
   # Extract features for all genes
   cat("\n=== Extracting HVG features for each gene ===\n")
   
+  # Features per gene, with progress printed every 5%
   gene_features <- list()
   n_genes <- length(valid_target_genes)
   progress_interval <- max(1, floor(n_genes / 20))
@@ -438,6 +476,7 @@ for (set_name in names(gene_sets)) {
       val_y <- extract_gene_expression(gene_name, smoothed_val)
       test_y <- extract_gene_expression(gene_name, smoothed_test)
       
+      # Store X, y and cells per split for this gene
       gene_features[[gene_name]] <- list(
         gene_name = gene_name,
         n_hvg_features = ncol(train_hvgs),
@@ -460,6 +499,7 @@ for (set_name in names(gene_sets)) {
           cells = smoothed_test$cells
         )
       )
+    # Report a failed gene and continue
     }, error = function(e) {
       cat(sprintf("\nWarning: Failed for gene %s: %s\n", gene_name, e$message))
     })
@@ -475,6 +515,7 @@ for (set_name in names(gene_sets)) {
   cat(sprintf("Successfully extracted features for %d genes\n", length(gene_features)))
   
   if (length(gene_features) > 0) {
+    # Print the median and range of the feature count
     n_hvg_features_vec <- sapply(gene_features, function(x) x$n_hvg_features)
     
     cat(sprintf("\nHVG features per gene:\n"))
@@ -497,6 +538,7 @@ for (set_name in names(gene_sets)) {
   
   # Save metadata
   if (length(gene_features) > 0) {
+    # One row per gene: feature count, cells per split, training mean and variance of y
     feature_metadata <- data.frame(
       gene_name = names(gene_features),
       n_hvg_features = sapply(gene_features, function(x) x$n_hvg_features),
@@ -513,6 +555,7 @@ for (set_name in names(gene_sets)) {
     write.csv(feature_metadata, metadata_file, row.names = FALSE)
     cat(sprintf("Saved metadata: %s\n", metadata_file))
     
+    # Keep for the plots
     all_gene_sets_summary[[set_name]] <- feature_metadata
   }
   
@@ -553,6 +596,7 @@ if (length(all_gene_sets_summary) > 0) {
   # ----------------------------------------------------------------------------
   # 1. TARGET GENE EXPRESSION DISTRIBUTION
   # ----------------------------------------------------------------------------
+  # Histogram of training mean expression of the targets, per set
   p_expr_dist <- ggplot(combined_summary, aes(x = mean_train_expr, fill = gene_set)) +
     geom_histogram(bins = 30, alpha = 0.7, color = "black", position = "identity") +
     scale_fill_manual(values = geneset_colors, name = "Gene Set") +
@@ -572,6 +616,7 @@ if (length(all_gene_sets_summary) > 0) {
   # ----------------------------------------------------------------------------
   # 2. EXPRESSION VARIANCE DISTRIBUTION
   # ----------------------------------------------------------------------------
+  # Histogram of training variance of the targets, per set
   p_var_dist <- ggplot(combined_summary, aes(x = log10(var_train_expr + 0.01), fill = gene_set)) +
     geom_histogram(bins = 30, alpha = 0.7, color = "black", position = "identity") +
     scale_fill_manual(values = geneset_colors, name = "Gene Set") +
@@ -591,6 +636,7 @@ if (length(all_gene_sets_summary) > 0) {
   # ----------------------------------------------------------------------------
   # 3. MEAN VS VARIANCE SCATTER
   # ----------------------------------------------------------------------------
+  # Mean vs variance of the targets
   p_mean_var <- ggplot(combined_summary, aes(x = mean_train_expr, y = log10(var_train_expr + 0.01), 
                                              color = gene_set)) +
     geom_point(alpha = 0.6, size = 2) +
@@ -610,6 +656,7 @@ if (length(all_gene_sets_summary) > 0) {
   # ----------------------------------------------------------------------------
   # 4. FEATURE COUNT SUMMARY
   # ----------------------------------------------------------------------------
+  # Number of targets and feature counts per set
   feature_summary <- combined_summary %>%
     group_by(gene_set) %>%
     summarise(
@@ -620,6 +667,7 @@ if (length(all_gene_sets_summary) > 0) {
       .groups = "drop"
     )
   
+  # Bar plot of targets per set
   p_feature_count <- ggplot(feature_summary, aes(x = gene_set, y = n_genes, fill = gene_set)) +
     geom_col(color = "black", alpha = 0.8, width = 0.6) +
     geom_text(aes(label = n_genes), vjust = -0.5, size = 5, fontface = "bold") +
@@ -651,6 +699,7 @@ if (length(all_gene_sets_summary) > 0) {
     if (length(sample_features) > 0) {
       # Get first gene's feature matrix
       first_gene <- sample_features[[1]]
+      # First 50 cells and first 20 features of the first gene
       sample_X <- first_gene$train$X[1:min(50, nrow(first_gene$train$X)), 
                                      1:min(20, ncol(first_gene$train$X))]
       
@@ -659,6 +708,7 @@ if (length(all_gene_sets_summary) > 0) {
         mutate(cell = row_number()) %>%
         tidyr::pivot_longer(-cell, names_to = "feature", values_to = "expression")
       
+      # Heatmap of the sample feature matrix
       p_heatmap <- ggplot(heatmap_df, aes(x = feature, y = cell, fill = expression)) +
         geom_tile() +
         scale_fill_viridis_c(option = "viridis", name = "Expression") +
@@ -685,6 +735,7 @@ if (length(all_gene_sets_summary) > 0) {
 # ============================================================================
 # FINAL SUMMARY
 # ============================================================================
+# Print the completion banner
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 040 COMPLETE (scRNA-only)\n")
@@ -692,6 +743,7 @@ cat("=", rep("=", 70), "\n\n", sep = "")
 
 cat("Gene-specific RNA expression features extracted successfully\n\n")
 
+# Print the genes processed per set
 cat("Summary by gene set:\n")
 for (set_name in names(gene_sets)) {
   set_output_dir <- file.path(OUTPUT_FEATURES_DIR, set_name)
@@ -703,6 +755,7 @@ for (set_name in names(gene_sets)) {
   }
 }
 
+# Print the key parameters
 cat("\nKey parameters:\n")
 cat(sprintf("  - Feature type: RNA expression only\n"))
 cat(sprintf("  - RNA predictor mode: %s\n", predictor_mode))
@@ -713,6 +766,7 @@ cat(sprintf("  - Total train cells: %d\n", length(smoothed_train$cells)))
 cat(sprintf("  - Total validation cells: %d\n", length(smoothed_val$cells)))
 cat(sprintf("  - Total test cells: %d\n", length(smoothed_test$cells)))
 
+# Print the output files per set
 cat("\nOutput structure:\n")
 for (set_name in names(gene_sets)) {
   cat(sprintf("  %s/\n", set_name))
@@ -721,6 +775,7 @@ for (set_name in names(gene_sets)) {
   cat("    - feature_extraction_params.rds\n")
 }
 
+# Print the saved plots
 cat("\nPublication-ready plots saved:\n")
 cat(sprintf("  - %s_target_expression_distribution.pdf/png\n", SAMPLE_NAME))
 cat(sprintf("  - %s_target_variance_distribution.pdf/png\n", SAMPLE_NAME))
@@ -728,9 +783,11 @@ cat(sprintf("  - %s_target_mean_vs_variance.pdf/png\n", SAMPLE_NAME))
 cat(sprintf("  - %s_target_genes_per_set.pdf/png\n", SAMPLE_NAME))
 cat(sprintf("  - %s_sample_feature_matrix.pdf/png\n", SAMPLE_NAME))
 
+# Print how leakage is avoided
 cat("\nIMPORTANT NOTES:\n")
 cat("  ✓ Target gene is EXCLUDED from HVG features to prevent data leakage\n")
 cat("  ✓ HVGs computed from TRAINING data only\n")
 cat("  ✓ All feature matrices are in (cells × features) format\n")
 
+# Point to the next step
 cat("\nNext: Run 05_linear_tree_models.R\n")

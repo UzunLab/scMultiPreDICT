@@ -63,6 +63,7 @@ build_dimension_reduction <- function(seurat_obj, n_pcs = 50, n_lsi = 50,
     cat("  No ATAC assay found - skipping LSI\n")
   }
   
+  # Return the PCA and LSI projections and settings
   result <- list(
     pca_rotation = pca_rotation,
     pca_center = pca_center,
@@ -187,8 +188,10 @@ make_metacells_knn <- function(expression_matrix, embedding_matrix, k = 50,
   chunk_size <- 1000
   n_chunks <- ceiling(n_cells / chunk_size)
   
+  # Progress bar
   pb <- txtProgressBar(min = 0, max = n_cells, style = 3)
   
+  # Average (or sum) each cell over its k nearest neighbors
   for (i in 1:n_cells) {
     neighbor_idx <- nn_indices[i, ]
     neighbor_expr <- expression_matrix[neighbor_idx, , drop = FALSE]

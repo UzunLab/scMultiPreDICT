@@ -3,7 +3,9 @@
 # chain.sh from the pairs for E7.5 rep1, PBMC D2 and BMMC s4d8. Stops if a metacell job did not complete.
 # Usage: bash chain_after_metacells.sh <comma-separated metacell job ids>   (in the background)
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Metacell job IDs, scripts folder and log folder
 JOBS="${1:?Give the metacell job ids}"
 P=${SCMP_REPO}/run_scripts/cross_sample
 LOGS=${SCMP_RESULTS_ROOT}/DATASET_PREP_2026-11-04/logs

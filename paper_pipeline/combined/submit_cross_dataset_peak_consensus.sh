@@ -9,11 +9,14 @@
 #   4. prep job submits final cross-dataset pretrained transfer jobs
 # ============================================================================
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Folder of this script and the repository root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+# Print the usage
 show_help() {
   cat <<'EOF'
 Submit the combined (RNA+ATAC) peak-consensus cross-dataset workflow to Slurm.
@@ -59,6 +62,7 @@ Notes:
 EOF
 }
 
+# Defaults of the options
 SETTINGS=""
 PAIR=""
 CONFIG_A=""
@@ -79,6 +83,7 @@ SLURM_TIME_ARG=""
 SLURM_CPUS_ARG=""
 SLURM_MEM_ARG=""
 
+# Read each option and its value
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --settings)
@@ -169,6 +174,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Stop if a required option is empty
 require_arg() {
   local value="$1"
   local name="$2"
@@ -178,6 +184,7 @@ require_arg() {
   fi
 }
 
+# Stop if a file is missing
 require_file() {
   local path="$1"
   local label="$2"
@@ -187,6 +194,7 @@ require_file() {
   fi
 }
 
+# Print a command with each argument shell-quoted
 print_cmd() {
   printf '+'
   for arg in "$@"; do
@@ -196,6 +204,7 @@ print_cmd() {
 '
 }
 
+# Config path of a sample under CONFIGS_DIR; stop if it is missing
 config_for_dataset() {
   local dataset="$1"
   local cfg="${CONFIGS_DIR}/${dataset}/config.R"
@@ -206,32 +215,39 @@ config_for_dataset() {
   printf '%s' "${cfg}"
 }
 
+# Stop if the settings or pair are missing
 require_arg "${SETTINGS}" "--settings"
 require_arg "${PAIR}" "--pairs"
 require_file "${SETTINGS}" "Settings file"
 
+# Pair must be A:B
 if [[ "${PAIR}" != *:* ]]; then
   echo "--pairs must look like A:B" >&2
   exit 1
 fi
 
+# Sample names of the pair
 DATASET_A="${PAIR%%:*}"
 DATASET_B="${PAIR##*:}"
 
+# Load the settings
 # shellcheck disable=SC1090
 source "${SETTINGS}"
 
+# Stop if CONFIGS_DIR is unset
 if [[ -z "${CONFIGS_DIR:-}" ]]; then
   echo "CONFIGS_DIR is not set in settings file: ${SETTINGS}" >&2
   exit 1
 fi
 
+# Configs of both samples: the options, else the configs under CONFIGS_DIR
 CONFIG_A="${CONFIG_A:-$(config_for_dataset "${DATASET_A}")}"
 CONFIG_B="${CONFIG_B:-$(config_for_dataset "${DATASET_B}")}"
 
 require_file "${CONFIG_A}" "Config A"
 require_file "${CONFIG_B}" "Config B"
 
+# Full mode also needs both Seurat objects and the consensus folder
 if [[ "${CROSS_ONLY}" -eq 0 ]]; then
   require_arg "${SEURAT_A}" "--seurat-a"
   require_arg "${SEURAT_B}" "--seurat-b"
@@ -240,12 +256,14 @@ if [[ "${CROSS_ONLY}" -eq 0 ]]; then
   require_file "${SEURAT_B}" "Seurat B"
 fi
 
+# Log folder of the prep job, with the run label when set
 LOG_BASE="${LOG_BASE_DIR:-logs}"
 PREP_LOG_DIR="${LOG_BASE}/peak_consensus_pipeline/${DATASET_A}_to_${DATASET_B}"
 if [[ -n "${RUN_LABEL}" ]]; then
   PREP_LOG_DIR="${PREP_LOG_DIR}/${RUN_LABEL}"
 fi
 
+# Prep job account, partition, time, CPUs and memory: options, then Slurm environment variables, then defaults
 ACCOUNT_VALUE="${SLURM_ACCOUNT_ARG:-${SLURM_ACCOUNT:-${SBATCH_ACCOUNT:-${ACCOUNT:-}}}}"
 PARTITION_VALUE="${SLURM_PARTITION_ARG:-${SLURM_PARTITION:-${SBATCH_PARTITION:-${PARTITION:-}}}}"
 TIME_VALUE="${SLURM_TIME_ARG:-${SLURM_TIME:-${SBATCH_TIME:-24:00:00}}}"
@@ -255,6 +273,7 @@ if [[ -n "${SLURM_MEM_ARG}" ]]; then
   MEM_VALUE="${SLURM_MEM_ARG}"
 fi
 
+# Print the plan
 echo "Combined peak-consensus cross-dataset workflow"
 echo "  Pair:            ${DATASET_A} -> ${DATASET_B}"
 echo "  Settings:        ${SETTINGS}"
@@ -270,6 +289,7 @@ echo "  Cross only:      ${CROSS_ONLY}"
 echo "  Prep logs:       ${PREP_LOG_DIR}"
 echo "  Dry run:         ${DRY_RUN}"
 
+# Cross-only mode: submit only the cross-sample jobs on the peak_consensus arm, then stop
 if [[ "${CROSS_ONLY}" -eq 1 ]]; then
   submit_cmd=(
     bash "${SCRIPT_DIR}/submit_cross_datasets.sh"
@@ -282,10 +302,12 @@ if [[ "${CROSS_ONLY}" -eq 1 ]]; then
     --external-splits "${EXTERNAL_SPLITS}"
     --run-label "${RUN_LABEL}"
   )
+  # Pass --dry-run through
   if [[ "${DRY_RUN}" -eq 1 ]]; then
     submit_cmd+=(--dry-run)
   fi
 
+  # Print the command, then run it unless this is a dry run
   print_cmd "${submit_cmd[@]}"
   if [[ "${DRY_RUN}" -eq 0 ]]; then
     "${submit_cmd[@]}"
@@ -293,8 +315,10 @@ if [[ "${CROSS_ONLY}" -eq 1 ]]; then
   exit 0
 fi
 
+# Create the consensus and log folders
 mkdir -p "${CONSENSUS_DIR}" "${PREP_LOG_DIR}"
 
+# sbatch options of the prep job
 SBATCH_CMD=(
   sbatch
   --job-name "peak_consensus_${DATASET_A}_to_${DATASET_B}"
@@ -305,6 +329,7 @@ SBATCH_CMD=(
   --mem "${MEM_VALUE}"
 )
 
+# Account and partition when set
 if [[ -n "${ACCOUNT_VALUE}" ]]; then
   SBATCH_CMD+=(--account "${ACCOUNT_VALUE}")
 fi
@@ -313,6 +338,7 @@ if [[ -n "${PARTITION_VALUE}" ]]; then
   SBATCH_CMD+=(--partition "${PARTITION_VALUE}")
 fi
 
+# Prep runner and its options
 SBATCH_CMD+=(
   "${SCRIPT_DIR}/slurm/run_peak_consensus_pipeline.sbatch"
   --settings "${SETTINGS}"
@@ -330,6 +356,7 @@ SBATCH_CMD+=(
   --run-label "${RUN_LABEL}"
 )
 
+# Print the command, then submit it unless this is a dry run
 print_cmd "${SBATCH_CMD[@]}"
 if [[ "${DRY_RUN}" -eq 0 ]]; then
   "${SBATCH_CMD[@]}"

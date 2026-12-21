@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # ============================================================================
-# Step_040b: Consensus-Peak Feature Extraction
+# Step 04: Consensus-Peak Feature Extraction
 # ============================================================================
 # This variant of step 04 keeps the standard combined-pipeline feature contract
 # but replaces per-dataset ATAC peaks with a shared consensus peak set provided
@@ -16,6 +16,7 @@
 #   4. extract consensus-peak + RNA-HVG features per target gene
 # ============================================================================
 
+# Folder of this script (run with Rscript)
 get_script_dir <- function() {
   args <- commandArgs(trailingOnly = FALSE)
   file_arg <- grep('^--file=', args, value = TRUE)
@@ -27,6 +28,7 @@ get_script_dir <- function() {
 
 script_dir <- get_script_dir()
 
+# Config: SCMULTIPREDICT_CONFIG, otherwise config_template.R next to this script
 env_config <- Sys.getenv('SCMULTIPREDICT_CONFIG', unset = '')
 if (nzchar(env_config)) {
   config_path <- normalizePath(env_config, mustWork = FALSE)
@@ -47,6 +49,7 @@ cat('Loading configuration from:', config_path, '
 ')
 source(config_path)
 
+# Consensus peak BED from the config; error if not set or missing
 if (!exists('CONSENSUS_PEAKS_BED', inherits = TRUE) || !nzchar(as.character(CONSENSUS_PEAKS_BED))) {
   stop('CONSENSUS_PEAKS_BED is required for consensus-peak feature extraction.')
 }
@@ -55,6 +58,7 @@ if (!file.exists(CONSENSUS_PEAKS_BED)) {
   stop('Consensus peaks BED not found: ', CONSENSUS_PEAKS_BED)
 }
 
+# Metacell folder to read (COMBINED_FEATURES_INPUT_DIR, default OUTPUT_METACELLS_DIR)
 if (!exists('COMBINED_FEATURES_INPUT_DIR', inherits = TRUE) && exists('OUTPUT_METACELLS_DIR', inherits = TRUE)) {
   COMBINED_FEATURES_INPUT_DIR <- OUTPUT_METACELLS_DIR
 }
@@ -67,10 +71,12 @@ suppressPackageStartupMessages({
   library(Matrix)
 })
 
+# Gene-range helpers; genome annotation packages
 source(file.path(REPO_DIR, 'shared', 'R', 'gene_annotation_utils.R'))
 
 load_annotation_packages()
 
+# Feature folder label (default peak_consensus)
 consensus_feature_arm <- if (exists('ATAC_FEATURE_APPROACH_LABEL', inherits = TRUE) &&
                               nzchar(as.character(ATAC_FEATURE_APPROACH_LABEL))) {
   as.character(ATAC_FEATURE_APPROACH_LABEL)
@@ -78,12 +84,14 @@ consensus_feature_arm <- if (exists('ATAC_FEATURE_APPROACH_LABEL', inherits = TR
   'peak_consensus'
 }
 
+# Window, minimum peaks per gene, RNA predictor count, seed, gene sets to model
 gene_window_kb <- GENE_WINDOW_KB
 min_peaks_per_gene <- MIN_PEAKS_PER_GENE
 n_hvg_features <- N_HVG_FEATURES
 seed <- SEED_FEATURES
 model_gene_set <- if (exists('MODEL_GENE_SET', inherits = TRUE)) MODEL_GENE_SET else 'both'
 
+# First element of a path setting, trimmed and expanded; "" when missing or empty
 normalize_optional_path_local <- function(path_value) {
   if (is.null(path_value) || length(path_value) == 0) {
     return('')
@@ -95,6 +103,7 @@ normalize_optional_path_local <- function(path_value) {
   path.expand(path_value)
 }
 
+# Target gene file: resolved setting, else the user file, else the auto-generated file (if the set is used or the file exists)
 resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use_gene_set) {
   if (exists(resolved_var, inherits = TRUE)) {
     return(normalize_optional_path_local(get(resolved_var, inherits = TRUE)))
@@ -121,6 +130,7 @@ resolve_target_gene_file_local <- function(resolved_var, user_var, auto_var, use
   ''
 }
 
+# Output folder: base folder plus the feature label (unless already its last part)
 resolve_feature_output_root <- function(base_dir, feature_arm) {
   base_dir <- path.expand(as.character(base_dir))
   feature_arm <- trimws(as.character(feature_arm[[1L]]))
@@ -130,10 +140,12 @@ resolve_feature_output_root <- function(base_dir, feature_arm) {
   file.path(base_dir, feature_arm)
 }
 
+# Peak names chr-start-end
 coord_names_from_granges <- function(gr) {
   paste0(as.character(seqnames(gr)), '-', start(gr), '-', end(gr))
 }
 
+# BED (0-based starts) as 1-based ranges named chr-start-end
 parse_consensus_bed <- function(bed_path) {
   bed_df <- utils::read.table(
     bed_path,
@@ -156,6 +168,7 @@ parse_consensus_bed <- function(bed_path) {
   gr
 }
 
+# Sparse map (consensus x original peaks): 1 where an original peak lies within a consensus peak
 build_peak_mapping <- function(source_ranges, consensus_ranges) {
   overlaps <- findOverlaps(source_ranges, consensus_ranges, type = 'within', ignore.strand = TRUE)
   if (length(overlaps) == 0) {
@@ -171,6 +184,7 @@ build_peak_mapping <- function(source_ranges, consensus_ranges) {
   )
 }
 
+# Counts summed over the original peaks within each consensus peak
 aggregate_to_consensus_counts <- function(feature_matrix, peak_map, consensus_names, source_names) {
   mat <- if (inherits(feature_matrix, 'dgCMatrix')) {
     feature_matrix
@@ -192,6 +206,7 @@ aggregate_to_consensus_counts <- function(feature_matrix, peak_map, consensus_na
   aggregated
 }
 
+# log1p values: back to the linear scale, summed per consensus peak, log1p again
 aggregate_to_consensus_log1p <- function(log1p_matrix, peak_map, consensus_names, source_names) {
   mat <- if (inherits(log1p_matrix, 'dgCMatrix')) {
     log1p_matrix
@@ -219,12 +234,14 @@ aggregate_to_consensus_log1p <- function(log1p_matrix, peak_map, consensus_names
   aggregated
 }
 
+# Consensus-peak matrix (cells x peaks) of one gene
 extract_gene_peak_features <- function(peak_indices, smoothed_data) {
   peak_names <- rownames(smoothed_data$atac_log1p)[peak_indices]
   feature_matrix <- smoothed_data$atac_log1p[peak_names, , drop = FALSE]
   t(feature_matrix)
 }
 
+# RNA predictor matrix (cells x genes), target excluded; NULL with a warning if none
 extract_hvg_features <- function(gene_name, hvg_list, smoothed_data) {
   hvg_features <- setdiff(hvg_list, gene_name)
   all_gene_names <- rownames(smoothed_data$rna_log1p)
@@ -239,6 +256,7 @@ extract_hvg_features <- function(gene_name, hvg_list, smoothed_data) {
   t(hvg_matrix)
 }
 
+# Target values; NULL with a warning if missing
 extract_gene_expression <- function(gene_name, smoothed_data) {
   all_gene_names <- rownames(smoothed_data$rna_log1p)
   if (!gene_name %in% all_gene_names) {
@@ -248,6 +266,7 @@ extract_gene_expression <- function(gene_name, smoothed_data) {
   as.numeric(smoothed_data$rna_log1p[gene_name, ])
 }
 
+# Seurat object with the consensus counts as its ATAC assay (two empty RNA features as a placeholder assay)
 make_consensus_training_object <- function(consensus_counts, consensus_ranges) {
   # Seurat v5 rejects a one-feature dummy Assay5 during CreateSeuratObject()
   # validation, so we create two empty RNA features purely to host the cells.
@@ -267,6 +286,7 @@ make_consensus_training_object <- function(consensus_counts, consensus_ranges) {
   obj
 }
 
+# Step banner and settings
 cat('
 ')
 cat('=', rep('=', 70), '
@@ -286,6 +306,7 @@ cat(sprintf('Base feature dir:     %s
 
 ', path.expand(OUTPUT_FEATURES_DIR)))
 
+# Gene sets used; their target gene files
 use_hvg_targets <- model_gene_set %in% c('HVG', 'both')
 use_random_targets <- model_gene_set %in% c('Random_genes', 'both')
 resolved_hvg_gene_file <- resolve_target_gene_file_local(
@@ -296,6 +317,7 @@ resolved_random_gene_file <- resolve_target_gene_file_local(
 )
 set.seed(seed)
 
+# Split Seurat object from Step 02; smoothed splits from Step 03
 seurat_file <- file.path(path.expand(OUTPUT_SPLITS_DIR), paste0(SAMPLE_NAME, '_seurat_obj_with_splits.rds'))
 if (!file.exists(seurat_file)) {
   stop('Seurat object not found: ', seurat_file)
@@ -318,11 +340,13 @@ cat(sprintf('  Test cells:         %d
 
 ', length(smoothed_test$cells)))
 
+# Consensus peaks from the BED
 consensus_peak_ranges <- parse_consensus_bed(CONSENSUS_PEAKS_BED)
 consensus_peak_names <- names(consensus_peak_ranges)
 cat(sprintf('Loaded %d consensus peaks
 ', length(consensus_peak_ranges)))
 
+# Original peaks named by their row names; map to the consensus peaks
 DefaultAssay(seurat_obj) <- 'ATAC'
 original_peak_ranges <- granges(seurat_obj[['ATAC']])
 original_peak_names <- rownames(GetAssayData(seurat_obj[['ATAC']], slot = 'counts'))
@@ -334,6 +358,7 @@ cat(sprintf('Mapped %d original ATAC peaks into %d consensus peaks
 ',
             ncol(peak_map), nrow(peak_map)))
 
+# Training HVGs (vst); the top n_hvg_features are the RNA predictors
 train_cells_for_hvg <- colnames(seurat_obj)[seurat_obj$data_split == 'train']
 seurat_train_subset <- seurat_obj[, train_cells_for_hvg]
 
@@ -349,6 +374,7 @@ top_hvg_features <- head(all_hvgs, min(n_hvg_features, length(all_hvgs)))
 cat(sprintf('Selected %d RNA HVG predictors from training cells only
 ', length(top_hvg_features)))
 
+# Training counts summed per consensus peak; top consensus peaks (q5, else q0, else all)
 train_atac_counts <- GetAssayData(seurat_obj[['ATAC']], slot = 'counts')[, train_cells_for_hvg, drop = FALSE]
 consensus_train_counts <- aggregate_to_consensus_counts(train_atac_counts, peak_map, consensus_peak_names, original_peak_names)
 consensus_train_obj <- make_consensus_training_object(consensus_train_counts, consensus_peak_ranges)
@@ -379,6 +405,7 @@ cat(sprintf('Selected %d variable consensus peaks from training cells only
 
 ', length(variable_peaks)))
 
+# Smoothed ATAC of each split summed per consensus peak
 smoothed_train_consensus <- smoothed_train
 smoothed_val_consensus <- smoothed_val
 smoothed_test_consensus <- smoothed_test
@@ -408,6 +435,7 @@ cat(sprintf('  Test matrix:        %d peaks x %d cells
             nrow(smoothed_test_consensus$atac_log1p),
             ncol(smoothed_test_consensus$atac_log1p)))
 
+# Gene annotation from the ATAC assay; otherwise from EnsDb with UCSC chromosome names
 gene_annotation <- tryCatch(
   Annotation(seurat_obj[['ATAC']]),
   error = function(e) NULL
@@ -422,6 +450,7 @@ if (is.null(gene_annotation) || length(gene_annotation) == 0) {
   }
 }
 
+# HVG targets from their file; error if the file is needed but missing
 hvg_genes <- NULL
 if (use_hvg_targets && nzchar(resolved_hvg_gene_file) && file.exists(resolved_hvg_gene_file)) {
   hvg_genes <- readLines(resolved_hvg_gene_file)
@@ -432,6 +461,7 @@ if (use_hvg_targets && nzchar(resolved_hvg_gene_file) && file.exists(resolved_hv
   stop('No HVG target gene file available for consensus feature extraction.')
 }
 
+# Random targets from their file; error if the file is needed but missing
 random_genes <- NULL
 if (use_random_targets && nzchar(resolved_random_gene_file) && file.exists(resolved_random_gene_file)) {
   random_genes <- readLines(resolved_random_gene_file)
@@ -442,6 +472,7 @@ if (use_random_targets && nzchar(resolved_random_gene_file) && file.exists(resol
   stop('No random target gene file available for consensus feature extraction.')
 }
 
+# Gene sets to process; error if none
 gene_sets <- list()
 if (!is.null(hvg_genes) && length(hvg_genes) > 0) {
   gene_sets$HVG <- hvg_genes
@@ -453,10 +484,12 @@ if (length(gene_sets) == 0) {
   stop('No target gene sets resolved for consensus feature extraction.')
 }
 
+# Output folder of this feature label
 feature_output_root <- resolve_feature_output_root(OUTPUT_FEATURES_DIR, consensus_feature_arm)
 
 # Build per-target genomic metadata used by the PyTorch exports
 # (feature_metadata.csv). TSS is strand-aware: start for +/unknown, end for -.
+# Target position, strand, TSS and window (all NA when the annotation is missing)
 build_target_gene_metadata <- function(gene_name, gene_annotation_set, gene_windows, gene_window_kb) {
   gene_idx <- match(gene_name, gene_annotation_set$gene_name)
   if (is.na(gene_idx)) {
@@ -488,6 +521,7 @@ build_target_gene_metadata <- function(gene_name, gene_annotation_set, gene_wind
   )
 }
 
+# Output folder (created if missing)
 dir.create(feature_output_root, recursive = TRUE, showWarnings = FALSE)
 cat(sprintf('Consensus feature output root: %s
 
@@ -501,10 +535,12 @@ for (set_name in names(gene_sets)) {
   cat('=', rep('=', 70), '
 ', sep = '')
 
+  # Targets of the set; output folder
   target_genes <- gene_sets[[set_name]]
   set_output_dir <- file.path(feature_output_root, set_name)
   dir.create(set_output_dir, recursive = TRUE, showWarnings = FALSE)
 
+  # Annotation of the targets; set skipped if none
   target_gene_idx <- which(gene_annotation$gene_name %in% target_genes)
   gene_annotation_set <- gene_annotation[target_gene_idx]
   # One gene-level range per target gene
@@ -515,16 +551,19 @@ for (set_name in names(gene_sets)) {
     next
   }
 
+  # TSS windows of +/- gene_window_kb, named by gene
   window_bp <- gene_window_kb * 1000L
   # Strand-aware windows centred on each gene's TSS
   gene_windows <- promoters(gene_annotation_set, upstream = window_bp, downstream = window_bp)
   gene_windows$gene_name <- gene_annotation_set$gene_name
   names(gene_windows) <- gene_annotation_set$gene_name
 
+  # Variable consensus peaks overlapping each window
   variable_peak_indices <- which(consensus_peak_names %in% variable_peaks)
   peak_ranges_variable <- consensus_peak_ranges[variable_peak_indices]
   overlaps <- findOverlaps(peak_ranges_variable, gene_windows, ignore.strand = TRUE)
 
+  # Peak indices per gene; genes with at least min_peaks_per_gene peaks kept
   gene_to_peaks <- split(variable_peak_indices[queryHits(overlaps)], subjectHits(overlaps))
   names(gene_to_peaks) <- gene_windows$gene_name[as.integer(names(gene_to_peaks))]
 
@@ -537,6 +576,7 @@ for (set_name in names(gene_sets)) {
   cat(sprintf('Genes with >= %d consensus peaks: %d
 ', min_peaks_per_gene, length(gene_to_peaks)))
 
+  # Features per gene; progress printed in 20 steps
   gene_features <- list()
   if (length(gene_to_peaks) > 0) {
     progress_interval <- max(1L, floor(length(gene_to_peaks) / 20L))
@@ -549,6 +589,7 @@ for (set_name in names(gene_sets)) {
 ', i, length(gene_to_peaks), 100 * i / length(gene_to_peaks)))
       }
 
+      # Target position and window for the feature metadata
       target_gene_metadata <- build_target_gene_metadata(
         gene_name = gene_name,
         gene_annotation_set = gene_annotation_set,
@@ -556,6 +597,7 @@ for (set_name in names(gene_sets)) {
         gene_window_kb = gene_window_kb
       )
 
+      # Peak and RNA predictor features, target values and cells of each split; errors skip the gene
       tryCatch({
         train_peaks <- extract_gene_peak_features(peak_indices, smoothed_train_consensus)
         val_peaks <- extract_gene_peak_features(peak_indices, smoothed_val_consensus)
@@ -595,15 +637,18 @@ Warning: Failed to extract consensus features for gene %s: %s
 ')
   }
 
+  # Genes that failed dropped
   gene_features <- gene_features[!vapply(gene_features, is.null, logical(1))]
   cat(sprintf('Successfully extracted features for %d genes
 ', length(gene_features)))
 
+  # Features saved as gene_specific_features.rds
   output_file <- file.path(set_output_dir, 'gene_specific_features.rds')
   saveRDS(gene_features, output_file)
   cat(sprintf('Saved: %s
 ', output_file))
 
+  # One row per gene: feature counts and cells per split
   if (length(gene_features) > 0) {
     feature_metadata <- data.frame(
       gene_name = names(gene_features),
@@ -621,6 +666,7 @@ Warning: Failed to extract consensus features for gene %s: %s
 ', metadata_file))
   }
 
+  # Settings of this extraction saved as feature_extraction_params.rds
   params <- list(
     gene_set = set_name,
     sample_name = SAMPLE_NAME,
@@ -640,6 +686,7 @@ Warning: Failed to extract consensus features for gene %s: %s
 ', params_file))
 }
 
+# Completion banner
 cat('=', rep('=', 70), '
 ', sep = '')
 cat('Consensus-peak feature extraction complete

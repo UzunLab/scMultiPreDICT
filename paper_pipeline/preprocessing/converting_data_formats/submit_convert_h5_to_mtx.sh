@@ -20,18 +20,22 @@
 #SBATCH --output=convert_%A_%a.out
 #SBATCH --error=convert_%A_%a.err
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
 
+# Folder of this script, the manifest and the converter (environment variables override them)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANIFEST="${MANIFEST:-${SCRIPT_DIR}/manifest.csv}"
 CONVERT_SCRIPT="${CONVERT_SCRIPT:-${SCRIPT_DIR}/00_convert_h5_to_mtx.R}"
 
+# Stop if the manifest is missing
 if [[ ! -f "${MANIFEST}" ]]; then
   echo "Manifest not found: ${MANIFEST}" >&2
   echo "Copy manifest_template.csv to manifest.csv and fill in your paths." >&2
   exit 1
 fi
 
+# Activate the conda environment when one is set
 if [[ -n "${CONDA_ENV_NAME:-}" ]]; then
   : "${CONDA_SH:?Set CONDA_SH to the path of conda.sh when CONDA_ENV_NAME is set}"
   # shellcheck disable=SC1090
@@ -39,10 +43,12 @@ if [[ -n "${CONDA_ENV_NAME:-}" ]]; then
   conda activate "${CONDA_ENV_NAME}"
 fi
 
+# Print the host, task and R version
 echo "Host: $(hostname)"
 echo "Array task ID: ${SLURM_ARRAY_TASK_ID}"
 echo "R: $(Rscript --version 2>&1)"
 
+# Convert the manifest row of this array task
 Rscript "${CONVERT_SCRIPT}"   --manifest "${MANIFEST}"   --row "${SLURM_ARRAY_TASK_ID}"
 
 echo "Task ${SLURM_ARRAY_TASK_ID} complete."

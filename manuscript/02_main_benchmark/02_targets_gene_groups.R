@@ -1,29 +1,32 @@
-# Predicted vs not predicted genes of the target redesign (cell types): each gene's score is the median over the
-# regularised models (all but OLS) of its mean validation and test Spearman in the combined arm, grouped as
-# predicted (>= 0.4), partly predicted (0.1-0.4) or not predicted (< 0.1), then compared on gene properties:
-#   targets1000_D_gene_groups_per_context   share of each group per cell type
-#   targets1000_E_gene_group_properties     HVG rank, detection, target spread in test cells, peaks, ATAC-only score by group
-# Outputs: figures/targets1000_preliminary/, tables/targets1000_preliminary/
+# Gene scores and gene groups of the cell types (main analysis). Each gene's score is the median over the regularised
+# models (all but OLS) of its mean validation and test Spearman in the RNA + ATAC arm; genes are grouped as predicted
+# (>= 0.4), partly predicted (0.1-0.4) or not predicted (< 0.1) and compared on gene properties:
+#   targets1000_D_gene_scores_and_properties  per gene: score, group, HVG rank, detection, target spread, peaks, ATAC-only
+#                                             score (read by 02_main_benchmark/03_targets_gene_checks.R)
+#   targets1000_D_gene_groups_per_context     share of each group per cell type
+#   targets1000_E_gene_group_properties       box statistics of each property by group
+#   targets1000_F_predicted_by_detection      share of predicted genes by detection in training cells, per cell type
+# Inputs: validation and test metrics and test predictions of the main runs; target gene summaries of the data split step
+# Outputs: tables/targets1000_preliminary/<table>.csv
 # Usage: Rscript 02_main_benchmark/02_targets_gene_groups.R
 
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "figure_utils.R"))
 
+# Results of the main runs and the folder this script writes to
 T1000_ROOT <- file.path(RESULTS_ROOT, "TARGETS1000_2026-10-22")
-FIG_DIR <- file.path(FIG_ROOT, "figures", "targets1000_preliminary")
 TABLE_DIR <- file.path(FIG_ROOT, "tables", "targets1000_preliminary")
-dir.create(FIG_DIR, showWarnings = FALSE, recursive = TRUE)
 dir.create(TABLE_DIR, showWarnings = FALSE, recursive = TRUE)
 
-# Cell types of the redesign with tissue and display label (contexts complete per arm come from script 02_main_benchmark/01_targets_preliminary.R)
+# Cell types with tissue and display label
 CELL_TYPES <- INTERNAL_CONTEXTS %>% dplyr::filter(Level == "Cell type") %>% dplyr::select(Dataset, Tissue, Label) %>%
   mutate(Label = factor(Label, levels = unique(Label)))
 
+# Gene groups by score, in display order
 GROUP_LEVELS <- c("Predicted", "Partly predicted", "Not predicted")
-GROUP_FILLS <- c("Predicted" = "#2a78d6", "Partly predicted" = "#9ec5ea", "Not predicted" = "#d9d8d3")
 # Regularised models used for the gene score
 SCORE_MODELS <- c("Ridge", "Lasso", "ElasticNet", "RandomForest", "XGBoost", "MLP", "ResNet")
 
-# Validation and test Spearman of every model for one arm and context, one row per model and gene
+# Validation and test Spearman of every model for one arm and population, one row per model and gene
 load_val_test <- function(arm, ds) {
   m <- bind_rows(lapply(FAMILY_DIRS, function(fam) {
     f <- latest_metrics_file(file.path(T1000_ROOT, ARM_DIR[[arm]], "results/models", fam, ds, arm_subpath(arm)))
@@ -50,7 +53,7 @@ gene_scores <- function(arm, ds) {
     group_by(Gene) %>% summarise(Score = median(Score, na.rm = TRUE), N_Peaks = suppressWarnings(max(N_Peaks[is.finite(N_Peaks)])),
                                  n_models = n(), .groups = "drop") %>% mutate(N_Peaks = ifelse(is.finite(N_Peaks), N_Peaks, NA))
 }
-# Spread (SD) and mean of the smoothed target over the test cells, from the combined arm's random forest predictions
+# Spread (SD) and mean of the smoothed target over the test cells, from the RNA + ATAC arm's random forest predictions
 target_spread <- function(ds, genes) {
   dir <- Sys.glob(file.path(T1000_ROOT, ARM_DIR[["combined"]], "results/models/LINEAR_AND_TREE_BASED", ds, arm_subpath("combined")))[1]
   bind_rows(lapply(genes, function(g) {
@@ -61,17 +64,20 @@ target_spread <- function(ds, genes) {
   }))
 }
 
+# Per cell type: RNA + ATAC gene scores (skipped if fewer than 990 genes are scored), ATAC-only scores, selection
+# statistics and target spread, and the gene group
 rows <- list()
 for (i in seq_len(nrow(CELL_TYPES))) {
   ds <- CELL_TYPES$Dataset[i]
   comb <- gene_scores("combined", ds)
   if (is.null(comb) || nrow(comb) < 990) { message("Skipped ", ds, ": combined arm not complete"); next }
   atac <- gene_scores("atac", ds)
-  # Selection statistics of the targets from step 02b (HVG rank and detection in training cells)
+  # Selection statistics of the targets from the target gene selection (HVG rank and detection in training cells)
   sel <- read.csv(file.path(T1000_ROOT, "scRNA_scATAC/data/processed/target_genes", ds, "target_genes_hvg_1000_summary.csv"),
                   colClasses = c(gene = "character")) %>%
     filter(selected_for_prediction) %>% select(Gene = gene, Target_rank = selection_rank_if_passed, Detection_pct = detection_pct,
                                                Peaks_25kb = n_variable_peaks)
+  # Gene table of the cell type; group: score >= 0.4 predicted, 0.1-0.4 partly predicted, below 0.1 not predicted
   d <- comb %>% left_join(sel, by = "Gene") %>%
     left_join(if (!is.null(atac)) atac %>% select(Gene, ATAC_score = Score) else tibble(Gene = character(), ATAC_score = numeric()), by = "Gene") %>%
     left_join(target_spread(ds, comb$Gene), by = "Gene") %>%
@@ -80,6 +86,7 @@ for (i in seq_len(nrow(CELL_TYPES))) {
   rows[[length(rows) + 1]] <- d
   message(ds, ": ", paste(names(table(d$Group)), table(d$Group), collapse = ", "))
 }
+# All cell types in one table, with tissue and label
 genes <- bind_rows(rows) %>% left_join(CELL_TYPES, by = "Dataset")
 save_table(genes, "targets1000_D_gene_scores_and_properties")
 
@@ -88,45 +95,28 @@ save_table(genes, "targets1000_D_gene_scores_and_properties")
 # ---------------------------------------------------------------------------------------------------------------
 shares <- genes %>% count(Dataset, Label, Tissue, Group) %>% group_by(Dataset) %>% mutate(Percent = 100 * n / sum(n)) %>% ungroup()
 save_table(shares, "targets1000_D_gene_groups_per_context")
-p_d <- ggplot(shares, aes(Percent, Label, fill = Group)) +
-  geom_col(width = 0.7) +
-  # Percent of predicted genes at the start of each bar
-  geom_text(data = filter(shares, Group == "Predicted", Percent >= 4), aes(x = 1, label = sprintf("%.0f%%", Percent)),
-            hjust = 0, size = 2.1, family = FONT, colour = "white") +
-  scale_fill_manual(values = GROUP_FILLS, name = NULL) +
-  scale_x_continuous(breaks = seq(0, 100, 25), expand = c(0, 0)) +
-  scale_y_discrete(limits = rev) +
-  facet_grid(Tissue ~ ., scales = "free_y", space = "free_y") +
-  labs(x = "Target genes (%), combined arm", y = NULL) +
-  theme_pub(8) + theme(strip.text.y = element_text(angle = 0, hjust = 0), panel.grid.major.y = element_blank(), legend.position = "top")
-save_figure(p_d, "targets1000_D_gene_groups_per_context", 130, 120)
 
 # ---------------------------------------------------------------------------------------------------------------
 # E. Gene properties by group, all cell types pooled
 # ---------------------------------------------------------------------------------------------------------------
+# Gene properties compared between groups, with display names
 PROPERTIES <- c(Target_rank = "Target rank (1 = most variable)", Detection_pct = "Detection in training cells (%)",
                 Test_target_SD = "SD of target in test cells", Test_target_mean = "Mean of target in test cells",
                 N_Peaks = "Peaks in the 250 kb feature window", ATAC_score = "ATAC-only score")
+# One row per gene and property (non-finite values dropped), then box statistics per property and group
 long <- genes %>% select(Dataset, Gene, Group, all_of(names(PROPERTIES))) %>%
   pivot_longer(all_of(names(PROPERTIES)), names_to = "Property", values_to = "Value") %>% filter(is.finite(Value)) %>%
   mutate(Property = factor(PROPERTIES[Property], levels = PROPERTIES))
 stats <- template_box_stats(long, Value, Property, Group) %>% mutate(x = as.integer(Group), fill = Group)
 save_table(stats, "targets1000_E_gene_group_properties")
-p_e <- ggplot() +
-  template_box_layers(stats, width = 0.6, fill_values = GROUP_FILLS) +
-  geom_text(data = stats, aes(x = x, y = -Inf, label = paste0("n=", n)), vjust = -0.5, size = 1.8, family = FONT, colour = INK_SECONDARY) +
-  scale_x_continuous(breaks = seq_along(GROUP_LEVELS), labels = c("Predicted", "Partly", "Not")) +
-  facet_wrap(~ Property, scales = "free_y", nrow = 2) +
-  labs(x = NULL, y = NULL) +
-  theme_template(8) + theme(legend.position = "none")
-save_figure(p_e, "targets1000_E_gene_group_properties", 170, 100)
 
 # ---------------------------------------------------------------------------------------------------------------
 # F. Share of predicted genes by detection in training cells, one line per cell type
 # ---------------------------------------------------------------------------------------------------------------
+# Detection bins (% of training cells; targets are detected in >= 10%, so the first bin is 10-20)
 DETECTION_BREAKS <- c(0, 20, 40, 60, 80, 100)
 DETECTION_LABELS <- c("10-20", "20-40", "40-60", "60-80", "80-100")
-TISSUE_COLOURS <- INTERNAL_TISSUE_COLOURS
+# Per cell type and detection bin: genes, % predicted and median score
 by_detection <- genes %>% filter(!is.na(Detection_pct)) %>%
   mutate(Detection_bin = cut(Detection_pct, DETECTION_BREAKS, labels = DETECTION_LABELS, include.lowest = TRUE)) %>%
   group_by(Dataset, Label, Tissue, Detection_bin) %>%
@@ -135,11 +125,3 @@ by_detection <- genes %>% filter(!is.na(Detection_pct)) %>%
   # Bins with fewer than 20 genes left out as too noisy
   filter(n_genes >= 20)
 save_table(by_detection, "targets1000_F_predicted_by_detection")
-p_f <- ggplot(by_detection, aes(Detection_bin, Percent_predicted, group = Dataset, colour = Tissue)) +
-  geom_line(linewidth = 0.4, alpha = 0.8) +
-  geom_point(size = 1) +
-  scale_colour_manual(values = TISSUE_COLOURS, name = NULL) +
-  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 25)) +
-  labs(x = "Detection in training cells (%)", y = "Predicted genes (%)") +
-  theme_template(8) + theme(legend.position = "top")
-save_figure(p_f, "targets1000_F_predicted_by_detection", 90, 80)

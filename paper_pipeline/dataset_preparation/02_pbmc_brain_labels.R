@@ -8,6 +8,7 @@ source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE)
 
 suppressPackageStartupMessages({ library(Seurat); library(Signac); library(readr) })
 
+# Output folder
 PREP_DIR <- file.path(RESULTS_ROOT, "DATASET_PREP_2026-10-22")
 # Sample, source object and annotation column
 SOURCES <- list(
@@ -15,8 +16,10 @@ SOURCES <- list(
                      column = "hpca.main"),
   MOUSE_BRAIN = list(rds = file.path(SOURCE_ROOT, "Mouse_Brain/data/processed/seurat_obj/Mouse_Brain_With_Cell_Annotations_Multiome_processed.rds"),
                      column = "mouse.main"))
+# Create the label folder
 dir.create(file.path(PREP_DIR, "labels"), recursive = TRUE, showWarnings = FALSE)
 
+# Write the barcode and label of every cell, and print the cells per label
 for (sample in names(SOURCES)) {
   meta <- readRDS(SOURCES[[sample]]$rds)@meta.data
   labels <- data.frame(barcode = rownames(meta), celltype = as.character(meta[[SOURCES[[sample]]$column]]))

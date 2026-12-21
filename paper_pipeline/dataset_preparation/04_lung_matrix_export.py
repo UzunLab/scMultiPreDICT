@@ -32,5 +32,6 @@ def export(h5ad, folder):
     print(f"{folder}: {data.n_vars} features, {data.n_obs} cells")
 
 
+# Export the RNA and the 5 kb ATAC tile matrices
 export("rna.h5ad", "rna")
 export("atac_tiles_5kb.h5ad", "atac_tiles")

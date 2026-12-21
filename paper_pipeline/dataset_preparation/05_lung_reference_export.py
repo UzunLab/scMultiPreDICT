@@ -17,6 +17,7 @@ ATLAS = os.path.join(os.environ["SCMP_DATA_ROOT"], "REFERENCES/HLCA/hlca_core.h5
 MAX_CELLS = 500
 SEED = 123
 
+# Atlas opened on disk and its finest labels
 atlas = ad.read_h5ad(ATLAS, backed="r")
 labels = atlas.obs["ann_finest_level"].astype(str)
 
@@ -37,6 +38,7 @@ if counts.shape[0] != len(keep):
 if (counts.data != np.round(counts.data)).any():
     raise ValueError("Reference values are not raw counts")
 symbols = atlas.raw.var["feature_name"].astype(str)
+# Write the counts as genes x cells, the gene symbols, cell names and annotation levels
 os.makedirs(OUT_DIR, exist_ok=True)
 with gzip.open(os.path.join(OUT_DIR, "matrix.mtx.gz"), "wb") as handle:
     scipy.io.mmwrite(handle, counts.T.tocsc())

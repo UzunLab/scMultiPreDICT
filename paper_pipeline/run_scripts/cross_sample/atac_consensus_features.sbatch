@@ -11,7 +11,9 @@
 #SBATCH --mem=128G
 #SBATCH --time=1-00:00:00
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Sample, consensus BED, code checkout, ATAC-only config and R environment
 SAMPLE=$1
 BED=$2
 CORE=${SCMP_REPO}
@@ -22,6 +24,7 @@ E=${SCMP_R_ENV}
 [[ -f $CONFIG ]] || { echo "Config not found: $CONFIG" >&2; exit 1; }
 [[ -f $BED ]] || { echo "Consensus BED not found: $BED" >&2; exit 1; }
 
+# Print the inputs, then run step 1 with the R library
 echo "Sample: $SAMPLE"; echo "Config: $CONFIG"; echo "BED:    $BED"
 export SCMP_REPO=$CORE
 LC_ALL=C.UTF-8 LANG=C.UTF-8 R_LIBS=$E/lib/R/library R_LIBS_USER=$E/lib/R/library R_LIBS_SITE="" \

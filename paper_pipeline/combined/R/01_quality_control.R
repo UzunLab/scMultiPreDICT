@@ -1,5 +1,5 @@
 # ============================================================================
-# Step_01: Data Preprocessing and Quality Control (Automated)
+# Step 01: Data Preprocessing and Quality Control
 # ============================================================================
 # This script processes a single multiome dataset (RNA + ATAC) and applies
 # quality control filters. It reads configuration from config.R.
@@ -224,8 +224,10 @@ seurat_obj[["percent.mt"]] <- PercentageFeatureSet(seurat_obj, pattern = MT_PATT
 # ============================================================================
 cat("\n=== Pre-filtering QC Summary ===\n\n")
 
+# Per-cell QC metrics before filtering
 qc_df <- seurat_obj@meta.data
 
+# Median and range of each RNA metric
 cat("RNA metrics:\n")
 cat(sprintf("  nCount_RNA:     median=%.0f, range=[%d, %d]\n",
             median(qc_df$nCount_RNA), min(qc_df$nCount_RNA), max(qc_df$nCount_RNA)))
@@ -234,6 +236,7 @@ cat(sprintf("  nFeature_RNA:   median=%.0f, range=[%d, %d]\n",
 cat(sprintf("  percent.mt:     median=%.1f%%, range=[%.1f%%, %.1f%%]\n",
             median(qc_df$percent.mt), min(qc_df$percent.mt), max(qc_df$percent.mt)))
 
+# Median and range of each ATAC metric
 cat("\nATAC metrics:\n")
 cat(sprintf("  nCount_ATAC:        median=%.0f, range=[%d, %d]\n",
             median(qc_df$nCount_ATAC), min(qc_df$nCount_ATAC), max(qc_df$nCount_ATAC)))
@@ -255,6 +258,7 @@ n_cells_before <- ncol(seurat_obj)
 # ============================================================================
 cat("\n=== Applying QC filters ===\n\n")
 
+# Thresholds from the config
 cat("Filter thresholds:\n")
 cat(sprintf("  RNA features:        %d - %d\n", QC_MIN_FEATURES_RNA, QC_MAX_FEATURES_RNA))
 cat(sprintf("  Mitochondrial %%:     < %d%%\n", QC_MAX_PERCENT_MT))
@@ -278,6 +282,7 @@ seurat_obj <- subset(
     TSS.enrichment > QC_MIN_TSS_ENRICHMENT
 )
 
+# Cells kept and removed
 n_cells_after <- ncol(seurat_obj)
 cat(sprintf("\nCells before filtering: %d\n", n_cells_before))
 cat(sprintf("Cells after filtering:  %d\n", n_cells_after))
@@ -353,6 +358,7 @@ qc_long_after <- qc_df_after %>%
                       values_to = "value")
 qc_long_after$metric <- factor(qc_long_after$metric, levels = qc_metrics)
 
+# Post-filter violin plot, same layout as the pre-filter one
 facet_violin_after <- ggplot(qc_long_after, aes(x = group, y = value)) +
   geom_violin(fill = "white", color = "black", trim = TRUE, scale = "width") +
   geom_jitter(width = 0.3, size = 0.1, alpha = 0.3) +
@@ -388,6 +394,7 @@ qc_long_after$status <- "After"
 qc_long_combined <- rbind(qc_long_before, qc_long_after)
 qc_long_combined$status <- factor(qc_long_combined$status, levels = c("Before", "After"))
 
+# Before and after side by side, one facet per metric
 facet_violin_combined <- ggplot(qc_long_combined, aes(x = status, y = value, fill = status)) +
   geom_violin(trim = TRUE, scale = "width", alpha = 0.7) +
   geom_jitter(width = 0.2, size = 0.05, alpha = 0.2) +
@@ -408,6 +415,7 @@ facet_violin_combined <- ggplot(qc_long_combined, aes(x = status, y = value, fil
     plot.subtitle = element_text(hjust = 0.5)
   )
 
+# Saved as PDF and PNG
 facet_combined_file <- file.path(qc_plots_dir, paste0(SAMPLE_NAME, "_qc_facet_violin_COMBINED.pdf"))
 ggsave(facet_combined_file, facet_violin_combined, width = 12, height = 10)
 cat(sprintf("Saved faceted violin (combined): %s\n", facet_combined_file))
@@ -460,6 +468,7 @@ create_qc_violin <- function(data, y_var, y_label, threshold_low = NULL, thresho
 }
 
 # Create individual plots with threshold lines
+# One violin per metric with its thresholds (log scale for counts)
 p_ncount_rna <- create_qc_violin(qc_combined, "nCount_RNA", "RNA Counts (nCount_RNA)",
                                   threshold_low = QC_MIN_COUNT_RNA, 
                                   threshold_high = QC_MAX_COUNT_RNA,
@@ -484,6 +493,7 @@ p_nucleosome <- create_qc_violin(qc_combined, "nucleosome_signal", "Nucleosome S
                                   threshold_high = QC_MAX_NUCLEOSOME_SIGNAL)
 
 # Combine all plots into one figure
+# Six panels with title, cell counts and threshold legend
 combined_plot <- (p_ncount_rna | p_nfeature_rna | p_percent_mt) /
                  (p_ncount_atac | p_tss | p_nucleosome) +
   plot_annotation(
@@ -521,11 +531,13 @@ create_histogram <- function(data, x_var, x_label, threshold_low = NULL, thresho
     theme_bw() +
     theme(plot.title = element_text(hjust = 0.5, size = 11, face = "bold"))
   
+  # Lower threshold line and label
   if (!is.null(threshold_low)) {
     p <- p + geom_vline(xintercept = threshold_low, linetype = "dashed", color = "blue", linewidth = 1) +
       annotate("text", x = threshold_low, y = Inf, label = sprintf("Min: %s", threshold_low),
                vjust = 2, hjust = -0.1, color = "blue", size = 3)
   }
+  # Upper threshold line and label
   if (!is.null(threshold_high)) {
     p <- p + geom_vline(xintercept = threshold_high, linetype = "dashed", color = "red", linewidth = 1) +
       annotate("text", x = threshold_high, y = Inf, label = sprintf("Max: %s", threshold_high),
@@ -540,6 +552,7 @@ create_histogram <- function(data, x_var, x_label, threshold_low = NULL, thresho
 }
 
 # Use pre-filter data for histogram
+# One histogram per metric on pre-filter cells, with thresholds (log scale for counts)
 h_ncount_rna <- create_histogram(qc_df_before, "nCount_RNA", "RNA Counts",
                                   threshold_low = QC_MIN_COUNT_RNA, 
                                   threshold_high = QC_MAX_COUNT_RNA,
@@ -564,6 +577,7 @@ h_nucleosome <- create_histogram(qc_df_before, "nucleosome_signal", "Nucleosome 
                                   threshold_high = QC_MAX_NUCLEOSOME_SIGNAL)
 
 # Combine histograms
+# Six histograms with title and cell count
 hist_plot <- (h_ncount_rna | h_nfeature_rna | h_percent_mt) /
              (h_ncount_atac | h_tss | h_nucleosome) +
   plot_annotation(
@@ -637,6 +651,7 @@ scatter_nuc <- ggplot(qc_df_before, aes(x = nucleosome_signal, y = TSS.enrichmen
   theme(plot.title = element_text(hjust = 0.5, size = 11))
 
 # Combine scatter plots
+# Four scatter plots in a 2 x 2 grid; saved as PDF and PNG
 scatter_plot <- (scatter_rna | scatter_atac) / (scatter_mt | scatter_nuc) +
   plot_annotation(
     title = sprintf("%s: QC Scatter Plots (Pre-Filter)", SAMPLE_NAME),
@@ -693,6 +708,7 @@ if (identical(tolower(trimws(as.character(ANALYSIS_MODE))), "cancer") &&
 # Subset only the RNA assay to preserve ATAC assay
 seurat_obj[["RNA"]] <- subset(seurat_obj[["RNA"]], features = genes_keep)
 
+# Genes kept and removed
 n_genes_after <- nrow(seurat_obj[["RNA"]])
 
 cat(sprintf("Gene filter: Keep genes expressed in >= %.0f%% of cells\n", 
@@ -708,6 +724,7 @@ cat(sprintf("Genes removed: %d (%.1f%%)\n",
 # ============================================================================
 cat("\n=== Final dataset summary ===\n\n")
 
+# Assays, genes, peaks and cells of the filtered object
 cat(sprintf("Assays: %s\n", paste(Assays(seurat_obj), collapse = ", ")))
 cat(sprintf("RNA genes:    %d\n", nrow(seurat_obj[["RNA"]])))
 cat(sprintf("ATAC peaks:   %d\n", nrow(seurat_obj[["ATAC"]])))
@@ -718,6 +735,7 @@ cat(sprintf("Total cells:  %d\n", ncol(seurat_obj)))
 # ============================================================================
 cat("\n=== Saving output ===\n\n")
 
+# Filtered object saved as <sample>_seurat_multiome_processed.rds
 output_file <- file.path(
   OUTPUT_SEURAT_DIR, 
   paste0(SAMPLE_NAME, "_seurat_multiome_processed.rds")
@@ -727,6 +745,7 @@ saveRDS(seurat_obj, output_file)
 cat(sprintf("Saved: %s\n", output_file))
 
 # Save QC summary as CSV for reference
+# Cell and gene counts and thresholds of this run
 qc_summary <- data.frame(
   sample = SAMPLE_NAME,
   cells_raw = n_cells_before,
@@ -753,6 +772,7 @@ cat(sprintf("Saved QC summary: %s\n", qc_file))
 # COMPLETION MESSAGE
 # ============================================================================
 cat("\n")
+# Completion banner and list of outputs
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 031 COMPLETE\n")
 cat("=", rep("=", 70), "\n\n", sep = "")

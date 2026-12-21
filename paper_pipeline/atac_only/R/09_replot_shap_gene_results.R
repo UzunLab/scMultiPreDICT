@@ -1,13 +1,15 @@
 #!/usr/bin/env Rscript
 # ============================================================================
-# Step_090: Replot Existing SHAP Gene Results
+# Step 09: Replot Existing SHAP Gene Results
 # ============================================================================
 # Reloads saved per-gene SHAP outputs from 07_shap_feature_importance.R and
 # regenerates publication-quality PNG/PDF figures without recomputing SHAP.
 # ============================================================================
 
+# Record start time
 start_time <- Sys.time()
 
+# Folder of this script, taken from the --file= argument ("." if not run with Rscript)
 get_script_dir <- function() {
   args <- commandArgs(trailingOnly = FALSE)
   file_arg <- grep("^--file=", args, value = TRUE)
@@ -17,6 +19,7 @@ get_script_dir <- function() {
   "."
 }
 
+# Print the command-line help text
 print_usage <- function() {
   cat("
 Replot Existing SHAP Gene Results
@@ -35,7 +38,9 @@ Options:
 ")
 }
 
+# Parse the command-line options into a list
 parse_cli <- function(args) {
+  # Defaults for every option
   opts <- list(
     config = NULL,
     gene = NULL,
@@ -45,8 +50,10 @@ parse_cli <- function(args) {
     top_n = NULL,
     help = FALSE
   )
+  # Arguments without a flag
   positional <- character(0)
   i <- 1L
+  # Read each flag and its value
   while (i <= length(args)) {
     arg <- args[[i]]
     if (arg %in% c("--help", "-h")) {
@@ -76,16 +83,19 @@ parse_cli <- function(args) {
     }
   }
 
+  # Fill gene, gene set and backend from positional arguments if not given as flags
   if (is.null(opts$gene) && length(positional) >= 1L) opts$gene <- positional[[1L]]
   if (is.null(opts$gene_set) && length(positional) >= 2L) opts$gene_set <- positional[[2L]]
   if (is.null(opts$backend) && length(positional) >= 3L) opts$backend <- positional[[3L]]
   opts
 }
 
+# x if not NULL, else y
 `%||%` <- function(x, y) {
   if (is.null(x)) y else x
 }
 
+# Map backend aliases to deepnn or random_forest
 normalize_backend <- function(backend) {
   backend <- tolower(trimws(as.character(backend[[1L]])))
   if (backend %in% c("rf", "randomforest", "random_forest", "random-forest")) {
@@ -97,6 +107,7 @@ normalize_backend <- function(backend) {
   stop("Unknown SHAP backend: ", backend, ". Use deepnn or random_forest.")
 }
 
+# Folder label for a backend
 backend_label <- function(backend) {
   switch(
     backend,
@@ -106,6 +117,7 @@ backend_label <- function(backend) {
   )
 }
 
+# Value of a config variable, or the default if it is not defined
 config_value <- function(name, default = NULL) {
   if (exists(name, inherits = TRUE)) {
     return(get(name, inherits = TRUE))
@@ -113,16 +125,19 @@ config_value <- function(name, default = NULL) {
   default
 }
 
+# Config path from --config, else SCMULTIPREDICT_CONFIG, else a config next to this script
 resolve_config_path <- function(config_arg, script_dir) {
   if (!is.null(config_arg) && nzchar(config_arg)) {
     return(normalizePath(path.expand(config_arg), mustWork = TRUE))
   }
 
+  # Use the config given in SCMULTIPREDICT_CONFIG
   env_config <- Sys.getenv("SCMULTIPREDICT_CONFIG", unset = "")
   if (nzchar(env_config)) {
     return(normalizePath(path.expand(env_config), mustWork = TRUE))
   }
 
+  # Fall back to a config in the script folder or the working folder
   candidates <- c(
     file.path(script_dir, "config_template.R"),
     file.path(script_dir, "config.R"),
@@ -138,10 +153,12 @@ resolve_config_path <- function(config_arg, script_dir) {
   stop("No config found. Pass --config /path/to/config.R or set SCMULTIPREDICT_CONFIG.")
 }
 
+# Cairo bitmaps and a sans font for PDF and PostScript output
 options(bitmapType = "cairo")
 try(grDevices::pdf.options(family = "sans"), silent = TRUE)
 try(grDevices::ps.options(family = "sans"), silent = TRUE)
 
+# Trimmed feature-arm label, or NULL if empty
 normalize_feature_arm <- function(feature_arm) {
   if (is.null(feature_arm)) return(NULL)
   feature_arm <- trimws(as.character(feature_arm[[1L]]))
@@ -149,6 +166,7 @@ normalize_feature_arm <- function(feature_arm) {
   feature_arm
 }
 
+# Feature arm from the command line, else SHAP_FEATURE_ARM, else the config
 feature_arm_from_cli_env_or_config <- function(cli_feature_arm = NULL) {
   cli_feature_arm <- normalize_feature_arm(cli_feature_arm)
   if (!is.null(cli_feature_arm)) return(cli_feature_arm)
@@ -162,10 +180,12 @@ feature_arm_from_cli_env_or_config <- function(cli_feature_arm = NULL) {
   NULL
 }
 
+# TRUE for the default peak arm (NULL, empty or peak_approach)
 is_default_peak_arm <- function(feature_arm) {
   is.null(feature_arm) || !nzchar(feature_arm) || identical(feature_arm, "peak_approach")
 }
 
+# Add the arm subfolder unless it is the default peak arm or already in the path
 feature_arm_output_root <- function(base_dir, feature_arm) {
   base_dir <- path.expand(base_dir)
   if (is_default_peak_arm(feature_arm)) return(base_dir)
@@ -173,10 +193,12 @@ feature_arm_output_root <- function(base_dir, feature_arm) {
   file.path(base_dir, feature_arm)
 }
 
+# Feature type: every feature is ATAC in the ATAC-only arm
 infer_feature_source <- function(feature) {
   rep("ATAC", length(feature))
 }
 
+# Cut labels longer than width and add "..."
 shorten_labels <- function(x, width = 42L) {
   x <- as.character(x)
   too_long <- nchar(x) > width
@@ -184,6 +206,7 @@ shorten_labels <- function(x, width = 42L) {
   x
 }
 
+# Short labels, numbered if any are duplicated
 make_display_labels <- function(features, width = 42L) {
   labels <- shorten_labels(features, width = width)
   if (anyDuplicated(labels)) {
@@ -192,6 +215,7 @@ make_display_labels <- function(features, width = 42L) {
   labels
 }
 
+# ggplot theme for the SHAP plots
 shap_plot_theme <- function(base_size = 11) {
   theme_classic(base_size = base_size, base_family = "sans") +
     theme(
@@ -212,6 +236,7 @@ shap_plot_theme <- function(base_size = 11) {
     )
 }
 
+# Save a plot as PNG and PDF
 save_plot_pair <- function(path_png, plot, width, height, dpi = 450, bg = "white") {
   # HPC-safe plot saving for ATAC SHAP plots.
   # Some compute nodes fail while drawing ggplot/grid text with:
@@ -268,21 +293,26 @@ save_plot_pair <- function(path_png, plot, width, height, dpi = 450, bg = "white
   ))
 }
 
+# Parse the command-line options
 opts <- parse_cli(commandArgs(trailingOnly = TRUE))
+# Print help and exit if asked
 if (isTRUE(opts$help)) {
   print_usage()
   quit(status = 0)
 }
+# Stop if no gene is given
 if (is.null(opts$gene) || !nzchar(opts$gene)) {
   print_usage()
   stop("--gene is required.")
 }
 
+# Find and load the config
 script_dir <- get_script_dir()
 config_path <- resolve_config_path(opts$config, script_dir)
 cat("Loading configuration from:", config_path, "\n")
 source(config_path)
 
+# Target gene and gene set (from the options, else the config, else HVG)
 gene_name <- trimws(opts$gene)
 gene_set_name <- if (!is.null(opts$gene_set) && nzchar(opts$gene_set)) {
   trimws(opts$gene_set)
@@ -292,10 +322,12 @@ gene_set_name <- if (!is.null(opts$gene_set) && nzchar(opts$gene_set)) {
 } else {
   "HVG"
 }
+# Backend, its folder label and number of plotted features
 backend <- normalize_backend(opts$backend %||% config_value("SHAP_MODEL_BACKEND", "deepnn"))
 backend_dir <- backend_label(backend)
 SHAP_TOP_N_FEATURES <- opts$top_n %||% as.integer(config_value("SHAP_TOP_N_FEATURES", 30L))
 
+# Default SHAP folder if not defined in the config
 if (!exists("OUTPUT_SHAP_DIR", inherits = TRUE)) {
   OUTPUT_SHAP_DIR <- file.path(
     path.expand(config_value("BASE_RESULTS_DIR", ".")),
@@ -304,10 +336,12 @@ if (!exists("OUTPUT_SHAP_DIR", inherits = TRUE)) {
     config_value("DIMRED_METHOD_SUFFIX", "method")
   )
 }
+# Default figure folder if not defined in the config
 if (!exists("OUTPUT_FIGURES_DIR", inherits = TRUE)) {
   OUTPUT_FIGURES_DIR <- file.path(path.expand(OUTPUT_SHAP_DIR), "figures")
 }
 
+# SHAP and figure folders from the config path parts
 if (all(vapply(c("BASE_RESULTS_DIR", "SAMPLE_NAME", "DIMRED_METHOD_SUFFIX"), exists, logical(1), inherits = TRUE))) {
   path_parts <- c(
     path.expand(get("BASE_RESULTS_DIR", inherits = TRUE)),
@@ -333,19 +367,23 @@ if (all(vapply(c("BASE_RESULTS_DIR", "SAMPLE_NAME", "DIMRED_METHOD_SUFFIX"), exi
   OUTPUT_FIGURES_DIR <- do.call(file.path, as.list(figure_parts))
 }
 
+# Feature arm and the SHAP and figure folders for it
 feature_arm <- feature_arm_from_cli_env_or_config(opts$feature_arm)
 shap_root_dir <- feature_arm_output_root(OUTPUT_SHAP_DIR, feature_arm)
 figures_root_dir <- feature_arm_output_root(OUTPUT_FIGURES_DIR, feature_arm)
 
+# SHAP and figure folders of this gene
 shap_out_dir <- file.path(path.expand(shap_root_dir), backend_dir, gene_set_name, gene_name)
 fig_dir <- file.path(path.expand(figures_root_dir), "SHAP", backend_dir, gene_set_name, gene_name)
 dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
 
+# Saved raw SHAP file; stop if missing
 raw_file <- file.path(shap_out_dir, "shap_values_raw.rds")
 if (!file.exists(raw_file)) {
   stop("Saved raw SHAP file not found: ", raw_file)
 }
 
+# Load libraries
 suppressPackageStartupMessages({
   library(dplyr)
   library(readr)
@@ -353,6 +391,7 @@ suppressPackageStartupMessages({
   library(ggplot2)
 })
 
+# Print the run settings
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 090: Replot Existing SHAP Results\n")
@@ -366,16 +405,19 @@ cat(sprintf("  Feature arm: %s\n", feature_arm %||% "default"))
 cat(sprintf("  Raw SHAP file: %s\n", raw_file))
 cat("\n")
 
+# Load the saved SHAP values and feature values
 raw <- readRDS(raw_file)
 shap_vals <- as.matrix(raw$shap_values)
 feature_values <- as.matrix(raw$feature_values)
 
+# Feature names from the saved file, else from the matrix columns
 feature_names <- raw$feature_names %||% colnames(shap_vals) %||% colnames(feature_values)
 if (is.null(feature_names)) {
   stop("Could not determine feature names from saved SHAP output: ", raw_file)
 }
 feature_names <- as.character(feature_names)
 
+# Transpose if features are in rows; stop if the columns still do not match
 if (ncol(shap_vals) != length(feature_names) && nrow(shap_vals) == length(feature_names)) {
   shap_vals <- t(shap_vals)
 }
@@ -384,6 +426,7 @@ if (ncol(shap_vals) != length(feature_names)) {
 }
 colnames(shap_vals) <- feature_names
 
+# Name the feature value columns and rows
 if (ncol(feature_values) == length(feature_names)) {
   colnames(feature_values) <- feature_names
 }
@@ -391,16 +434,20 @@ if (!is.null(raw$cell_ids) && nrow(feature_values) == length(raw$cell_ids)) {
   rownames(feature_values) <- raw$cell_ids
 }
 
+# Colors for feature type and SHAP direction
 source_palette <- c("RNA" = "#4C78A8", "ATAC" = "#59A14F")
 direction_palette <- c("Net positive" = "#C44E5C", "Net negative" = "#4C78A8")
 
+# Per-feature mean |SHAP|, mean signed SHAP and fraction of positive and negative values
 mean_abs_shap <- colMeans(abs(shap_vals), na.rm = TRUE)
 mean_signed_shap <- colMeans(shap_vals, na.rm = TRUE)
 positive_fraction <- colMeans(shap_vals > 0, na.rm = TRUE)
 negative_fraction <- colMeans(shap_vals < 0, na.rm = TRUE)
+# Explainer and model source from the saved file, else defaults
 shap_explainer <- raw$shap_explainer %||% ifelse(identical(backend, "random_forest"), "TreeSHAP_ranger", "KernelExplainer")
 model_source <- raw$model_source %||% "saved_shap_values_raw.rds"
 
+# Per-feature importance table
 imp_df <- data.frame(
   Gene = gene_name,
   GeneSet = raw$gene_set %||% gene_set_name,
@@ -418,17 +465,22 @@ imp_df <- data.frame(
   N_Cells_Explained = nrow(shap_vals),
   stringsAsFactors = FALSE
 )
+# Sort by mean |SHAP|, highest first
 imp_df <- imp_df[order(imp_df$MeanAbsSHAP, decreasing = TRUE), , drop = FALSE]
 
+# Save the importance table
 imp_csv <- file.path(shap_out_dir, "shap_feature_importance.csv")
 readr::write_csv(imp_df, imp_csv)
 
+# Top features for the plots
 top_n <- min(SHAP_TOP_N_FEATURES, nrow(imp_df))
 plot_df <- imp_df[seq_len(top_n), , drop = FALSE]
 plot_df$FeatureLabel <- make_display_labels(plot_df$Feature, width = 44L)
 plot_df$FeatureLabel <- factor(plot_df$FeatureLabel, levels = rev(plot_df$FeatureLabel))
+# Plot height grows with the number of features
 plot_height <- max(5.8, top_n * 0.22)
 
+# Bar plot of mean |SHAP| colored by feature type
 plot_path <- file.path(
   fig_dir,
   paste0("shap_summary_", backend_dir, "_", gene_name, ".png")
@@ -446,8 +498,10 @@ p <- ggplot(plot_df, aes(x = MeanAbsSHAP, y = FeatureLabel, fill = Source)) +
   ) +
   shap_plot_theme(base_size = 11) +
   theme(axis.text.y = element_text(size = ifelse(top_n > 25, 8.5, 9.5)))
+# Save the bar plot
 save_plot_pair(plot_path, p, width = 9.5, height = plot_height)
 
+# Lollipop plot of mean signed SHAP for the top features
 signed_plot_path <- file.path(
   fig_dir,
   paste0("shap_signed_summary_", backend_dir, "_", gene_name, ".png")
@@ -480,14 +534,19 @@ p_signed <- ggplot(signed_df, aes(y = FeatureLabel)) +
     panel.grid.major.y = element_line(color = "#ECECEC", linewidth = 0.30),
     legend.box = "horizontal"
   )
+# Save the signed plot
 save_plot_pair(signed_plot_path, p_signed, width = 10.5, height = plot_height)
 
+# Beeswarm plot of per-cell SHAP values colored by feature value rank
 beeswarm_plot_path <- NA_character_
 if (top_n > 0L && nrow(feature_values) > 0L) {
+  # Top features and any without saved feature values
   beeswarm_features <- plot_df$Feature
   missing_beeswarm_features <- setdiff(beeswarm_features, colnames(feature_values))
+  # Plot only if all top features have saved values
   if (length(missing_beeswarm_features) == 0L) {
     label_lookup <- stats::setNames(as.character(plot_df$FeatureLabel), plot_df$Feature)
+    # Per-cell SHAP and feature value rank (0-1) for each top feature
     beeswarm_df <- do.call(rbind, lapply(beeswarm_features, function(feature_name) {
       feature_value <- as.numeric(feature_values[, feature_name])
       relative_value <- rep(NA_real_, length(feature_value))
@@ -503,10 +562,12 @@ if (top_n > 0L && nrow(feature_values) > 0L) {
         stringsAsFactors = FALSE
       )
     }))
+    # Order the labels as in the bar plot
     beeswarm_df$FeatureLabel <- factor(beeswarm_df$FeatureLabel, levels = levels(plot_df$FeatureLabel))
     beeswarm_plot_path <- file.path(
       fig_dir, paste0("shap_beeswarm_", backend_dir, "_", gene_name, ".png")
     )
+    # Points jittered vertically, blue for low and red for high feature values
     p_beeswarm <- ggplot(
       beeswarm_df,
       aes(x = SHAP, y = FeatureLabel, color = RelativeFeatureValue)
@@ -539,24 +600,29 @@ if (top_n > 0L && nrow(feature_values) > 0L) {
         legend.title = element_text(size = 9.5),
         legend.text = element_text(size = 8.5)
       )
+    # Save the beeswarm plot
     save_plot_pair(beeswarm_plot_path, p_beeswarm, width = 10.5, height = plot_height)
   } else {
     cat("Skipping beeswarm; missing feature values for: ", paste(missing_beeswarm_features, collapse = ", "), "\n")
   }
 }
 
+# Dependence plots for up to 10 top features
 dependence_n <- min(10L, top_n, nrow(imp_df))
 dependence_plot_path <- NA_character_
 if (dependence_n > 0L && nrow(feature_values) > 0L) {
+  # Top features and any without saved feature values
   dependence_features <- imp_df$Feature[seq_len(dependence_n)]
   missing_features <- setdiff(dependence_features, colnames(feature_values))
   if (length(missing_features) == 0L) {
+    # Feature values and SHAP values of these features with cell IDs
     X_dependence <- as.data.frame(as.matrix(feature_values[, dependence_features, drop = FALSE]))
     shap_dependence <- as.data.frame(shap_vals[, dependence_features, drop = FALSE])
     cell_ids <- raw$cell_ids %||% rownames(feature_values) %||% paste0("cell_", seq_len(nrow(feature_values)))
     X_dependence$CellID <- cell_ids
     shap_dependence$CellID <- cell_ids
 
+    # Long tables of feature values and SHAP values
     value_long <- tidyr::pivot_longer(
       X_dependence,
       cols = -CellID,
@@ -569,6 +635,7 @@ if (dependence_n > 0L && nrow(feature_values) > 0L) {
       names_to = "Feature",
       values_to = "SHAP"
     )
+    # Join by cell and feature and add display labels
     dependence_df <- dplyr::left_join(shap_long, value_long, by = c("CellID", "Feature"))
     dependence_labels <- make_display_labels(dependence_features, width = 34L)
     names(dependence_labels) <- dependence_features
@@ -577,6 +644,7 @@ if (dependence_n > 0L && nrow(feature_values) > 0L) {
       levels = dependence_labels
     )
 
+    # SHAP vs feature value, one panel per feature
     dependence_plot_path <- file.path(
       fig_dir,
       paste0("shap_dependence_top_features_", backend_dir, "_", gene_name, ".png")
@@ -609,15 +677,18 @@ if (dependence_n > 0L && nrow(feature_values) > 0L) {
         legend.key.width = grid::unit(1.1, "cm"),
         plot.margin = margin(10, 14, 10, 10)
       )
+    # Save the dependence plots
     save_plot_pair(dependence_plot_path, p_dependence, width = 10.5, height = max(6.2, ceiling(dependence_n / 2) * 1.85))
   } else {
     cat("Skipping dependence plot; missing feature values for: ", paste(missing_features, collapse = ", "), "\n")
   }
 }
 
+# Total runtime in minutes
 end_time <- Sys.time()
 runtime <- difftime(end_time, start_time, units = "mins")
 
+# Print the completion summary and output paths
 cat("\n")
 cat("=", rep("=", 70), "\n", sep = "")
 cat("STEP 090 COMPLETE\n")

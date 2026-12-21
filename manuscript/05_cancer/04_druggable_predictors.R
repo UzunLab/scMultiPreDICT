@@ -1,4 +1,4 @@
-# Druggable top RNA predictors of the poor-prognosis targets in the cancer samples (RNA-only random forest SHAP).
+# Figure 8 panels and Supplementary Figure S31: druggable top RNA predictors of the poor-prognosis targets in the cancer samples (RNA-only random forest SHAP).
 # Each target's TOP_K predictors by mean |SHAP|; a predictor is druggable when it has an approved drug in DGIdb from
 # ChEMBL mechanism-of-action records with a defined interaction type, or is an HPA "FDA approved drug target" (the
 # definition of the cancer target annotation, paper_pipeline/run_scripts/cancer_targets/02_build_cancer_target_lists.R;
@@ -15,16 +15,18 @@
 # Outputs: tables/shap/cancer_druggable_predictors.csv (per sample and druggable predictor),
 #          cancer_target_druggable_predictors.csv (per target: its druggable top predictors);
 #          figures/supplementary/Figure_8/figS_cancer_druggable_predictors.pdf/png (druggable predictors only);
-#          figures/main/Figure_8/fig8_shared_druggable_predictors.pdf/png (02_main_benchmark/01_targets_preliminary.R most shared predictors, druggable ones
+#          figures/main/Figure_8/fig8_shared_druggable_predictors.pdf/png (the most shared predictors, druggable ones
 #          coloured; needs 04_feature_importance/05_shared_predictors.R; SCC DEGs from 05_cancer/02_scc_pseudobulk_deg.R starred), fig8_example_gene_predictors.pdf/png
 # Usage: Rscript 05_cancer/04_druggable_predictors.R
 
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "figure_utils.R"))
 suppressPackageStartupMessages(library(data.table))
 
+# Top predictors per target, bars per sample, base font size (pt)
 TOP_K <- 20
 N_BARS <- 10
 BASE <- 7
+# SHAP tables folder; drug resources folder; sample display names; bar colors by drug status
 SHAP_DIR <- file.path(FIG_ROOT, "tables", "shap")
 RES <- file.path(DATA_ROOT, "CANCER_TARGET_RESOURCES")
 CANCER_LABELS <- c(Squamous_Carcinoma_CA5 = "SCC tumor CA5", Squamous_Carcinoma_CA8 = "SCC tumor CA8",
@@ -46,9 +48,11 @@ NOT_ANTI_CANCER <- c("TEPROTUMUMAB-TRBW", "INTERFERON ALFA-N3", "SAPANISERTIB", 
 ANTI_CANCER <- c("BELANTAMAB MAFODOTIN-BLMF", "TISOTUMAB VEDOTIN-TFTV", "TAGRAXOFUSP-ERZS", "TIPIRACIL HYDROCHLORIDE")
 dgidb[toupper(drug_name) %in% NOT_ANTI_CANCER, Anti_cancer := FALSE]
 dgidb[toupper(drug_name) %in% ANTI_CANCER, Anti_cancer := TRUE]
+# Per gene: all approved drugs, anti-cancer drugs, any anti-cancer
 dgidb <- dgidb[, .(Drugs = paste(sort(unique(drug_name)), collapse = "; "),
                    Anti_cancer_drugs = paste(sort(unique(drug_name[Anti_cancer])), collapse = "; "),
                    Anti_cancer = any(Anti_cancer)), by = .(Gene = gene_name)]
+# Druggable genes (HPA FDA target or DGIdb drug) with flags: FDA target, anti-cancer, has a DGIdb drug
 drug <- merge(data.table(Gene = unique(c(fda, dgidb$Gene))), dgidb, by = "Gene", all.x = TRUE)
 drug[, `:=`(FDA_target = Gene %in% fda, Anti_cancer = Anti_cancer %in% TRUE, Has_drug = !is.na(Drugs))]
 # Ribosomal protein genes are left out: their only ChEMBL drug (ataluren) targets the ribosome as a whole
@@ -57,12 +61,15 @@ drug <- drug[!grepl("^RP[LS][0-9]|^RPLP[0-9]", Gene)]
 # Top RNA predictors of the cancer targets, with druggability
 top <- fread(file.path(SHAP_DIR, "shap_top_features.csv.gz"))[Study == "Cancer" & Arm == "RNA only" & Rank <= TOP_K]
 top <- merge(top, drug, by.x = "Feature", by.y = "Gene")
+# Targets per sample (all RNA-only SHAP targets)
 n_targets <- fread(file.path(SHAP_DIR, "shap_top_features.csv.gz"))[Study == "Cancer" & Arm == "RNA only", .(N_targets = uniqueN(Gene)), by = Context]
+# Per sample and druggable predictor: targets, their names, mean share, best rank, drugs
 per_pred <- top[, .(Targets = uniqueN(Gene), Target_genes = paste(sort(unique(Gene)), collapse = "; "), Mean_share = mean(Share),
                     Best_rank = min(Rank), Drugs = Drugs[1], Anti_cancer = Anti_cancer[1], Anti_cancer_drugs = Anti_cancer_drugs[1],
                     FDA_target = FDA_target[1]), by = .(Context, Predictor = Feature)]
 per_pred <- merge(per_pred, n_targets, by = "Context")[, Frequency := 100 * Targets / N_targets][order(Context, -Targets, -Mean_share)]
 fwrite(per_pred, file.path(SHAP_DIR, "cancer_druggable_predictors.csv"))
+# Per target: its druggable and anti-cancer top predictors, by rank
 fwrite(top[, .(Druggable_predictors = paste(sprintf("%s (rank %d)", Feature, Rank)[order(Rank)], collapse = "; "),
                Anti_cancer_predictors = paste(Feature[Anti_cancer][order(Rank[Anti_cancer])], collapse = "; ")),
            by = .(Context, Target = Gene)], file.path(SHAP_DIR, "cancer_target_druggable_predictors.csv"))
@@ -72,6 +79,7 @@ fwrite(top[, .(Druggable_predictors = paste(sprintf("%s (rank %d)", Feature, Ran
 d <- per_pred[!is.na(Drugs)][, head(.SD, N_BARS), by = Context][
   , `:=`(Sample = factor(CANCER_LABELS[Context], levels = CANCER_LABELS), Drug = factor(ifelse(Anti_cancer, names(DRUG_FILLS)[1], names(DRUG_FILLS)[2]), levels = names(DRUG_FILLS)))]
 d[, Key := factor(paste(Sample, Predictor, sep = "|"), levels = rev(unique(paste(Sample, Predictor, sep = "|"))))]
+# Bars per sample (3 columns), predictor names only on y; saved 150 x 100 mm
 save_panel_to(ggplot(d, aes(Frequency, Key, fill = Drug)) + geom_col(width = 0.75) +
                 scale_y_discrete(labels = function(k) sub("^[^|]*\\|", "", k)) + scale_fill_manual(values = DRUG_FILLS, name = NULL, drop = FALSE) +
                 facet_wrap(~ Sample, scales = "free_y", ncol = 3) + scale_x_continuous(expand = expansion(mult = c(0, 0.05))) +
@@ -84,6 +92,7 @@ print(per_pred[, head(.SD, 5), by = Context][, .(Context, Predictor, Targets, N_
 # (approved anti-cancer drug, other approved drug, no approved drug)
 N_SHARED <- 10
 SHARED_FILLS <- c(DRUG_FILLS, `No approved drug` = "#fdb863")
+# Top N_SHARED shared predictors per sample with drug status and display order
 sh <- fread(file.path(SHAP_DIR, "shared_predictors_frequency.csv"))[Study == "Cancer"][order(Context, -Frequency, -Total)][
   , head(.SD, N_SHARED), by = Context]
 sh <- merge(sh, drug[Has_drug == TRUE, .(Feature = Gene, Anti_cancer)], by = "Feature", all.x = TRUE)
@@ -96,6 +105,7 @@ sh[, Key := factor(paste(Sample, Feature, sep = "|"), levels = rev(unique(paste(
 deg <- fread(file.path(FIG_ROOT, "tables", "cancer_deg", "scc_tumor_vs_normal_pseudobulk_deseq2.csv"))[DEG == TRUE, Gene]
 sh[, DEG := fifelse(grepl("^Squamous_Carcinoma_", Context), Feature %in% deg, NA)]
 sh[, Label := paste0(Feature, fifelse(DEG %in% TRUE, "*", ""))]
+# Bars per sample (3 columns); saved 112 x 85 mm; counts of druggable predictors per sample in the log
 save_panel_to(ggplot(sh, aes(Frequency, Key, fill = Drug)) + geom_col(width = 0.75) +
                 scale_y_discrete(labels = setNames(sh$Label, as.character(sh$Key))) + scale_fill_manual(values = SHARED_FILLS, name = NULL, drop = FALSE) +
                 facet_wrap(~ Sample, scales = "free_y", ncol = 3) + scale_x_continuous(expand = expansion(mult = c(0, 0.05))) +
@@ -110,6 +120,7 @@ print(sh[, .(Druggable = sum(Drug != names(SHARED_FILLS)[3]), Anti_cancer = sum(
 # >= 0.5 in both and with an established prognostic role (CTTN, sinonasal SCC; FAM83A, LUAD), in each of its two tumours
 # (rows: genes, columns: tumours), and its top N_EX RNA predictors (share of importance);
 # predictors coloured as anti-cancer drug target, other approved drug, known regulator of the gene (CollecTRI), other
+# Predictors per example; the example gene of each tumor; bar colors
 N_EX <- 10
 EX <- data.table(Context = c("Squamous_Carcinoma_CA5", "Squamous_Carcinoma_CA8", "LUAD_T255", "LUAD_T264"),
                  Gene = c("CTTN", "CTTN", "FAM83A", "FAM83A"))
@@ -119,17 +130,21 @@ EX_FILLS <- c(`Cancer drug target` = "#542788", `Other drug target` = "#b2abd2",
 EX_RENAME <- c(AL117329.1 = "EPIC1")
 # Panel names of target genes renamed by HGNC (current symbol, then the name in the data)
 EX_TARGET_NAMES <- c(CTTN = "CTTN", FAM83A = "SACK1A (FAM83A)")
+# CollecTRI regulator -> target pairs
 collectri <- unique(fread(file.path(DATA_ROOT, "TF_RESOURCES", "CollecTRI_regulons.csv"),
                           select = c("source", "target")))
+# Top N_EX predictors of each example, with drug status and regulator flag; one kind per predictor (drug status first)
 ex <- merge(fread(file.path(SHAP_DIR, "shap_top_features.csv.gz"))[Study == "Cancer" & Arm == "RNA only" & Rank <= N_EX], EX, by = c("Context", "Gene"))
 ex <- merge(ex, drug[, .(Feature = Gene, Has_drug, Anti_cancer)], by = "Feature", all.x = TRUE)
 ex[, Regulator := paste(Feature, Gene) %in% collectri[, paste(source, target)]]
 ex[, Kind := factor(fifelse(Anti_cancer %in% TRUE, names(EX_FILLS)[1], fifelse(Has_drug %in% TRUE, names(EX_FILLS)[2],
                                                                                 fifelse(Regulator, names(EX_FILLS)[3], names(EX_FILLS)[4]))),
                     levels = names(EX_FILLS))]
+# Panel title (italic gene, sample) as a plotmath expression; y key per panel and rank
 ex[, Panel := factor(sprintf('italic("%s")~"(%s)"', EX_TARGET_NAMES[Gene], CANCER_LABELS[Context]),
                      levels = EX[, sprintf('italic("%s")~"(%s)"', EX_TARGET_NAMES[Gene], CANCER_LABELS[Context])])]
 ex[, Key := factor(paste(Panel, Rank, sep = "|"), levels = rev(paste(rep(levels(Panel), each = N_EX), seq_len(N_EX), sep = "|")))]
+# Table saved; bars of share per predictor, 2 x 2 panels; saved 112 x 75 mm
 fwrite(ex[order(Panel, Rank), .(Context, Gene, Rank, Feature, Share, Kind)], file.path(SHAP_DIR, "fig8_example_gene_predictors.csv"))
 save_panel_to(ggplot(ex, aes(100 * Share, Key, fill = Kind)) + geom_col(width = 0.75) +
                 scale_y_discrete(labels = setNames(fifelse(ex$Feature %in% names(EX_RENAME), EX_RENAME[ex$Feature], ex$Feature), as.character(ex$Key))) +

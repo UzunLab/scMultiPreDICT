@@ -7,8 +7,11 @@
 # Usage: bash 04_rest_setup.sh configs|atac_configs
 #        bash 04_rest_setup.sh submit|atac_submit [--dry-run]
 
+# Stop on errors, unset variables and failed pipes
 set -euo pipefail
+# Phase from the first argument
 PHASE="${1:?Give the phase: configs or submit}"
+# Run folder, code checkout, results folder, output folder, setup folder and cancer samples
 PEAK=${SCMP_RUNS_ROOT}
 REPO=${SCMP_REPO}
 CORE=${SCMP_REPO}
@@ -19,6 +22,7 @@ SAMPLES="Squamous_Carcinoma_CA5 Squamous_Carcinoma_CA8 Squamous_Carcinoma_HC1 Sq
 
 case "$PHASE" in
   configs)
+    # Config of each arm and sample
     for ARM in scRNA_scATAC scRNA_only; do
       for SAMPLE in $SAMPLES; do
         OUT="$SETUP/$ARM/configs/$SAMPLE"
@@ -49,12 +53,14 @@ case "$PHASE" in
       "$PEAK/scRNA_only/jobs/settings/rna_submit_settings.sh" > "$SETUP/scRNA_only/settings/settings.sh"
     ;;
   submit)
+    # Pass --dry-run through; samples as a comma-separated list
     EXTRA=()
     [ "${2:-}" = "--dry-run" ] && EXTRA+=(--dry-run)
     DATASETS=$(echo "$SAMPLES" | tr ' ' ',')
     # Network settings of the top-100 runs, without saving weights
     export MLP_ARGS="--hidden-dim 256 --n-layers 3 --dropout 0.1 --epochs 100 --batch-size 256 --lr 0.001 --weight-decay 0.0001 --patience 10 --seed 123 --no-save-model"
     export RESNET_ARGS="--no-save-model"
+    # Features (step 4 combined, step 2 RNA-only), linear and random forest, then XGBoost, MLP and ResNet
     cd "$REPO"
     bash combined/submit_datasets.sh --settings "$SETUP/scRNA_scATAC/settings/settings.sh" --datasets "$DATASETS" \
       --start-step 4 --stop-step 5 --new-models xgboost,mlp,resnet "${EXTRA[@]}"
@@ -63,6 +69,7 @@ case "$PHASE" in
     ;;
   rna_networks)
     # MLP and ResNet of the RNA-only samples named in the third argument, from their finished export
+    # Pass --dry-run through
     EXTRA=()
     [ "${3:-}" = "--dry-run" ] && EXTRA+=(--dry-run)
     export MLP_ARGS="--hidden-dim 256 --n-layers 3 --dropout 0.1 --epochs 100 --batch-size 256 --lr 0.001 --weight-decay 0.0001 --patience 10 --seed 123 --no-save-model"
@@ -72,6 +79,7 @@ case "$PHASE" in
       --datasets "${2:?Give the samples, comma separated}" --models mlp,resnet --use-existing-export "${EXTRA[@]}"
     ;;
   atac_configs)
+    # Config of each sample
     for SAMPLE in $SAMPLES; do
       OUT="$SETUP/scATAC_only/configs/$SAMPLE"
       mkdir -p "$OUT"
@@ -95,6 +103,7 @@ case "$PHASE" in
       "$PEAK/TARGETS1000/scATAC_only/jobs/settings/atac_submit_settings.sh" > "$SETUP/scATAC_only/settings/settings.sh"
     ;;
   atac_submit)
+    # Pass --dry-run through; samples as a comma-separated list
     EXTRA=()
     [ "${2:-}" = "--dry-run" ] && EXTRA+=(--dry-run)
     DATASETS=$(echo "$SAMPLES" | tr ' ' ',')

@@ -1,4 +1,4 @@
-# Main Figure 7 panels a, c, d at printed size (Figure 7 slots of 04_feature_importance/19_fig6_fig7_assemble.R; placed at 100%), every text 7 pt or
+# Figure 7 panels a, c, d and Supplementary Figures S24, S25 at printed size (placed at 100% in the figure layout), every text 7 pt or
 # larger, drawn from the tables of 04_feature_importance/12_atac_peaks.R (ATAC-only random forest SHAP, all targets; nothing is
 # recomputed); panel b (motifs) is drawn by 04_feature_importance/16_fig7_motifs.R. Supplementary peak maps of the other cell types.
 #   a  fig7_atac_peak_class      ENCODE cCRE class of each gene's rank 1, 2, 3 peaks and of its other peaks, whole tissues
@@ -17,9 +17,11 @@
 source(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)))), "..", "figure_utils.R"))
 suppressPackageStartupMessages(library(data.table))
 
+# Main and supplementary output folders; SHAP tables folder
 OUT <- Sys.getenv("FIG_OUT", unset = file.path(FIG_ROOT, "figures", "main", "Figure_7_ATAC"))
 SUPP <- Sys.getenv("SUPP_OUT", unset = file.path(FIG_ROOT, "figures", "supplementary", "Figure_7_ATAC"))
 SHAP <- file.path(FIG_ROOT, "tables", "shap")
+# Base and label font sizes (pt); genes per map; top peaks drawn per gene; half window (kb)
 BASE <- 8
 LABEL_PT <- 7
 N_GENES <- 10
@@ -34,9 +36,11 @@ dir.create(SUPP, recursive = TRUE, showWarnings = FALSE)
 
 # a  cCRE class by peak rank, per level; legend on the right
 by_rank <- fread(file.path(SHAP, "atac_peak_class_by_rank.csv"))
+# Class, rank group and level as ordered factors
 by_rank[, `:=`(Class = factor(Class, levels = names(CLASS_COLOURS)),
                Rank_group = factor(Rank_group, levels = c("Rank 1", "Rank 2", "Rank 3", "Other peaks")),
                Level = factor(Level, levels = c("Whole tissues", "Cell types")))]
+# Stacked bars of class shares per rank group, one facet per level; saved 135 x 50 mm
 save_panel_to(ggplot(by_rank, aes(Rank_group, Share, fill = Class)) + geom_col(width = 0.7) +
                 scale_fill_manual(values = CLASS_COLOURS, drop = FALSE, name = "ENCODE cCRE") + facet_wrap(~ Level, nrow = 1) +
                 scale_y_continuous(expand = expansion(mult = c(0, 0.02))) +
@@ -48,18 +52,23 @@ save_panel_to(ggplot(by_rank, aes(Rank_group, Share, fill = Class)) + geom_col(w
 # c, d  peak maps
 peaks <- fread(file.path(SHAP, "atac_peak_annotation.csv.gz"))
 peaks[, Class := factor(Class, levels = names(CLASS_COLOURS))]
+# Tissue order; whole-tissue populations in that order
 TISSUE_ORDER <- names(INTERNAL_TISSUE_COLOURS)
 TISSUES <- unique(peaks[Level == "Whole tissues", .(Context, Tissue)])[order(match(Tissue, TISSUE_ORDER)), Context]
 # One dot-size scale for every map
 SHARE_MAX <- max(peaks[Peak_rank <= TOP_N, Share])
 # Facets = populations, rows = the N_GENES best genes of each population (best at the top); legends: "none", "size", "both"
 peak_maps <- function(contexts, facet_name, legends) {
+  # Peaks of the populations; facet title, facets in the given order
   d <- peaks[Context %in% contexts]
   d[, Facet := factor(facet_name(.SD), levels = unique(facet_name(.SD)[order(match(Context, contexts))]))]
+  # The N_GENES best-predicted genes per facet; their peaks; unique y key, best gene on top
   keep <- unique(d[, .(Facet, Gene, ATAC_spearman)])[order(Facet, -ATAC_spearman)][, head(.SD, N_GENES), by = Facet]
   d <- d[keep[, .(Facet, Gene)], on = .(Facet, Gene)]
   d[, Key := factor(paste(Facet, Gene, sep = "|"), levels = rev(keep[, paste(Facet, Gene, sep = "|")]))]
+  # Top peaks with any importance
   top <- d[Peak_rank <= TOP_N & SHAP > 0]
+  # TSS line, grey tick per peak, top peaks as filled dots
   ggplot(d, aes(Signed_kb, Key)) +
     geom_vline(xintercept = 0, colour = INK_MUTED, linewidth = 0.3) +
     geom_point(shape = "|", size = 1.2, colour = "#bdbdbd") +
@@ -79,11 +88,13 @@ peak_maps <- function(contexts, facet_name, legends) {
           strip.text = element_text(size = LABEL_PT), strip.clip = "off",
           panel.grid.major.y = element_line(colour = "#f0f0f0", linewidth = 0.2))
 }
+# c: whole tissues (no legend), 180 x 52 mm; d: featured cell types (size legend), 180 x 62 mm
 save_panel_to(peak_maps(TISSUES, function(x) x$Tissue, "none"), OUT, "fig7_peak_maps_tissues", 180, 52)
 save_panel_to(peak_maps(FEATURED_CELLTYPES, function(x) paste0(x$Tissue, "\n", x$Label), "size"), OUT, "fig7_peak_maps_featured", 180, 62)
 # Supplement: the other cell types of each tissue (up to five per row)
 others <- unique(peaks[Level == "Cell types" & !Context %in% FEATURED_CELLTYPES, .(Context, Tissue, Label)])
 for (t in intersect(TISSUE_ORDER, others$Tissue)) {
+  # Cell types of the tissue by name; one page per tissue, width 36 mm per cell type (80-180 mm)
   cx <- others[Tissue == t][order(Label), Context]
   save_panel_to(peak_maps(cx, function(x) x$Label, "both") + labs(title = sprintf("%s: other cell types", t)) +
                   theme(plot.title = element_text(face = "plain", size = BASE + 2, hjust = 0.5)),

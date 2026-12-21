@@ -10,6 +10,7 @@ source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE)
 
 suppressPackageStartupMessages(library(dplyr))
 
+# Output folders and the QC thresholds
 PREP_DIR <- file.path(RESULTS_ROOT, "DATASET_PREP_2026-10-19")
 LUAD_DIR <- file.path(PREP_DIR, "luad")
 QC <- list(min_genes = 500, max_genes = 8000, min_rna = 500, max_rna = 50000, max_mt = 15,
@@ -21,12 +22,14 @@ metrics$Pass <- with(metrics,
   nFeature_RNA >= QC$min_genes & nFeature_RNA <= QC$max_genes & nCount_RNA >= QC$min_rna & nCount_RNA <= QC$max_rna &
   percent.mt < QC$max_mt & nCount_ATAC >= QC$min_atac & nCount_ATAC <= QC$max_atac &
   nucleosome_signal < QC$max_nucleosome & TSS.enrichment >= QC$min_tss)
+# Cells with a missing metric fail
 metrics$Pass[is.na(metrics$Pass)] <- FALSE
 
 # QC-passing barcodes per tumour, one per line
 for (s in unique(metrics$Sample)) {
   writeLines(metrics$Cell[metrics$Sample == s & metrics$Pass], file.path(LUAD_DIR, sprintf("LUAD_%s_qc_cells.txt", s)))
 }
+# Cells and QC-passing cells per tumour
 summary <- metrics %>% group_by(Sample) %>% summarise(Cells = n(), Passing_QC = sum(Pass), .groups = "drop")
 write.csv(summary, file.path(LUAD_DIR, "LUAD_qc_summary.csv"), row.names = FALSE)
 print(as.data.frame(summary))

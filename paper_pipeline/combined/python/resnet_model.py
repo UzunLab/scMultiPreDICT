@@ -47,6 +47,7 @@ from scipy import stats
 # CLI
 # ============================================================================
 def get_args():
+    # Command-line options
     parser = argparse.ArgumentParser(description="Train a residual-MLP (ResNet) per gene")
     parser.add_argument("--input-dir", type=str, required=True,
                         help="Directory of per-gene exports from 11_export_features_for_pytorch.R")
@@ -73,6 +74,7 @@ def get_args():
     parser.add_argument("--skip-aggregate", action="store_true",
                         help="Skip writing combined metrics/summary files; useful for chunked SLURM jobs")
     args = parser.parse_args()
+    # Check the option values
     if args.hidden_dim < 1 or args.n_blocks < 1:
         parser.error("--hidden-dim and --n-blocks must be positive")
     if args.epochs < 1 or args.patience < 1:
@@ -88,6 +90,7 @@ def get_args():
     return args
 
 
+# Return whether a CUDA GPU works, with a message
 def check_gpu_available():
     if not torch.cuda.is_available():
         return False, "CUDA not available"
@@ -108,6 +111,7 @@ def current_peak_rss_mb():
 
 
 def current_cuda_peak_mb(device):
+    # Peak GPU memory allocated in MB; NaN on CPU
     if device.type != "cuda" or not torch.cuda.is_available():
         return float("nan")
     return float(torch.cuda.max_memory_allocated(device)) / (1024.0 ** 2)
@@ -141,6 +145,7 @@ class ResidualBlock(nn.Module):
 class TabularResNet(nn.Module):
     def __init__(self, n_features, hidden_dim=128, n_blocks=3, dropout=0.1):
         super().__init__()
+        # Input projection, residual blocks, and a BatchNorm-ReLU-Linear output head
         self.input_proj = nn.Linear(n_features, hidden_dim)
         self.blocks = nn.ModuleList([ResidualBlock(hidden_dim, dropout) for _ in range(n_blocks)])
         self.head = nn.Sequential(
@@ -150,6 +155,7 @@ class TabularResNet(nn.Module):
         )
 
     def forward(self, x):
+        # Project, pass through each block, and return one prediction per cell
         x = self.input_proj(x)
         for block in self.blocks:
             x = block(x)
@@ -159,9 +165,11 @@ class TabularResNet(nn.Module):
 # DATA
 # ============================================================================
 def load_gene_data(gene_dir):
+    # Read the three split tables
     train = pd.read_csv(os.path.join(gene_dir, "train.csv"))
     val = pd.read_csv(os.path.join(gene_dir, "val.csv"))
     test = pd.read_csv(os.path.join(gene_dir, "test.csv"))
+    # Stop if a split lacks cell_id or y, or has no rows
     required = {"cell_id", "y"}
     for split_name, frame in (("train", train), ("val", val), ("test", test)):
         missing = required.difference(frame.columns)
@@ -169,9 +177,11 @@ def load_gene_data(gene_dir):
             raise ValueError(f"{split_name}.csv is missing required columns: {sorted(missing)}")
         if frame.empty:
             raise ValueError(f"{split_name}.csv contains no rows")
+    # Predictor columns; stop if none
     feature_cols = [c for c in train.columns if c not in ("cell_id", "y")]
     if not feature_cols:
         raise ValueError("No predictor feature columns were found")
+    # Stop if validation or test columns differ from training
     for split_name, frame in (("val", val), ("test", test)):
         split_features = [c for c in frame.columns if c not in ("cell_id", "y")]
         if split_features != feature_cols:
@@ -180,6 +190,7 @@ def load_gene_data(gene_dir):
 
 
 def predict_in_batches(model, features, batch_size):
+    # Predict in mini-batches and join the results
     predictions = []
     for start in range(0, features.shape[0], batch_size):
         predictions.append(model(features[start:start + batch_size]))
@@ -189,12 +200,14 @@ def predict_in_batches(model, features, batch_size):
 def scale_min_max(X_train, X_val, X_test):
     """Same min-max scaling convention as scale_mm() in the R model scripts —
     fit on train only, applied to val/test, zero-variance columns set to 0."""
+    # Training min and range per column; a zero range becomes 1
     mins = X_train.min(axis=0)
     maxs = X_train.max(axis=0)
     ranges = maxs - mins
     zero_var = ranges == 0
     ranges = np.where(zero_var, 1.0, ranges)
 
+    # Scale a matrix; constant columns become 0
     def apply(X):
         Xs = (X - mins) / ranges
         Xs[:, zero_var] = 0.0
@@ -207,6 +220,7 @@ def scale_min_max(X_train, X_val, X_test):
 # METRICS (same definitions as the R model scripts' rmse()/r2()/sp()/pe())
 # ============================================================================
 def compute_metrics(y_true, y_pred):
+    # RMSE, R2 (NaN if y is constant), Pearson and Spearman
     y_true = np.asarray(y_true, dtype=float)
     y_pred = np.asarray(y_pred, dtype=float)
     rmse = float(np.sqrt(np.mean((y_true - y_pred) ** 2)))
@@ -222,17 +236,20 @@ def compute_metrics(y_true, y_pred):
 # TRAIN ONE GENE
 # ============================================================================
 def train_one_gene(gene_name, gene_dir, output_dir, args, device):
+    # Start the wall and CPU timers and reset the GPU memory peak
     gene_wall_start = time.time()
     gene_cpu_start = time.process_time()
     if device.type == "cuda" and torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats(device)
 
     print(f"\n=== Processing Gene: {gene_name} ===")
+    # Read the gene's splits
     train_df, val_df, test_df, feature_cols = load_gene_data(gene_dir)
     n_features = len(feature_cols)
     print(f"  Features: {n_features} | Train: {len(train_df)} cells, "
           f"Val: {len(val_df)} cells, Test: {len(test_df)} cells")
 
+    # Feature matrices and targets as float32
     X_train_raw = train_df[feature_cols].to_numpy(dtype=np.float32)
     X_val_raw = val_df[feature_cols].to_numpy(dtype=np.float32)
     X_test_raw = test_df[feature_cols].to_numpy(dtype=np.float32)
@@ -240,6 +257,7 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
     y_val = val_df["y"].to_numpy(dtype=np.float32)
     y_test = test_df["y"].to_numpy(dtype=np.float32)
 
+    # Stop on non-finite values
     for array_name, values in (
         ("X_train", X_train_raw), ("X_val", X_val_raw), ("X_test", X_test_raw),
         ("y_train", y_train), ("y_val", y_val), ("y_test", y_test),
@@ -247,8 +265,10 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
         if not np.isfinite(values).all():
             raise ValueError(f"{array_name} contains NA, NaN, or infinite values")
 
+    # Min-max scale with the training values
     X_train, X_val, X_test, mins, ranges, zero_var = scale_min_max(X_train_raw, X_val_raw, X_test_raw)
 
+    # Standardize the target with the training mean and SD; a zero SD becomes 1
     y_mu = float(y_train.mean())
     y_sd = float(y_train.std())
     if not np.isfinite(y_sd) or y_sd == 0:
@@ -256,11 +276,14 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
     y_train_s = (y_train - y_mu) / y_sd
     y_val_s = (y_val - y_mu) / y_sd
 
+    # Seeds
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
+    # Model on the chosen device
     model = TabularResNet(n_features, hidden_dim=args.hidden_dim, n_blocks=args.n_blocks,
                            dropout=args.dropout).to(device)
+    # Weight decay on weight matrices only
     decay_params, no_decay_params = [], []
     for name, param in model.named_parameters():
         if param.ndim <= 1 or name.endswith(".bias"):
@@ -274,23 +297,28 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
         ],
         lr=args.lr,
     )
+    # Mean squared error loss
     loss_fn = nn.MSELoss()
 
+    # Tensors on the device
     X_train_t = torch.from_numpy(X_train).to(device)
     y_train_t = torch.from_numpy(y_train_s).to(device)
     X_val_t = torch.from_numpy(X_val).to(device)
     y_val_t = torch.from_numpy(y_val_s).to(device)
     X_test_t = torch.from_numpy(X_test).to(device)
 
+    # Stop with fewer than two training cells
     n_train = X_train_t.shape[0]
     if n_train < 2:
         raise ValueError("ResNet requires at least two training observations because it uses batch normalization")
+    # Best validation loss, its weights and epoch, and epochs without improvement
     best_val_loss = float("inf")
     best_state = None
     best_epoch = -1
     epochs_without_improvement = 0
 
     print("  -> Training ResNet...")
+    # Train in shuffled mini-batches, then score the validation cells
     for epoch in range(args.epochs):
         model.train()
         perm = torch.randperm(n_train, device=device)
@@ -312,6 +340,7 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
             val_pred = predict_in_batches(model, X_val_t, args.batch_size)
             val_loss = loss_fn(val_pred, y_val_t).item()
 
+        # Keep the best weights; stop after patience epochs without improvement
         if val_loss < best_val_loss - 1e-6:
             best_val_loss = val_loss
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
@@ -323,11 +352,13 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
                 print(f"  Early stopping at epoch {epoch} (best epoch: {best_epoch}, best val loss: {best_val_loss:.4f})")
                 break
 
+    # Restore the best weights
     if best_state is None:
         raise RuntimeError("Training never produced a finite validation loss")
     model.load_state_dict(best_state)
     print(f"  done (best_epoch={best_epoch})")
 
+    # Predict every split and return to the original target scale
     model.eval()
     with torch.no_grad():
         pred_train = predict_in_batches(model, X_train_t, args.batch_size).cpu().numpy()
@@ -349,9 +380,11 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
                      "N_Features": n_features, "Best_Epoch": best_epoch})
     metrics_df = pd.DataFrame(rows)
 
+    # Save the metrics
     gene_output_dir = os.path.join(output_dir, gene_name)
     os.makedirs(gene_output_dir, exist_ok=True)
     metrics_df.to_csv(os.path.join(gene_output_dir, "metrics.csv"), index=False)
+    # Time, memory and size of this gene's run
     resource_df = pd.DataFrame([{
         "Sample": args.sample_name,
         "Gene": gene_name,
@@ -371,6 +404,7 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
     }])
     resource_df.to_csv(os.path.join(gene_output_dir, "model_resource_usage.csv"), index=False)
 
+    # Save the predictions of each split
     pd.DataFrame({"Cell_ID": train_df["cell_id"], "Actual": y_train, "ResNet": pred_train}).to_csv(
         os.path.join(gene_output_dir, "predictions_train.csv"), index=False)
     pd.DataFrame({"Cell_ID": val_df["cell_id"], "Actual": y_val, "ResNet": pred_val}).to_csv(
@@ -378,6 +412,7 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
     pd.DataFrame({"Cell_ID": test_df["cell_id"], "Actual": y_test, "ResNet": pred_test}).to_csv(
         os.path.join(gene_output_dir, "predictions_test.csv"), index=False)
 
+    # Save the weights and the settings needed to reuse the model
     if args.save_model:
         torch.save(model.state_dict(), os.path.join(gene_output_dir, "resnet_model.pt"))
         metadata = {
@@ -405,6 +440,7 @@ def train_one_gene(gene_name, gene_dir, output_dir, args, device):
 # AGGREGATE (same shape as the R scripts' aggregate_results())
 # ============================================================================
 def aggregate_results(all_metrics, statuses, output_dir):
+    # Save all genes' metrics and the median and mean metrics per model and split
     if all_metrics:
         combined = pd.concat(all_metrics, ignore_index=True)
         combined.to_csv(os.path.join(output_dir, "all_genes_combined_metrics.csv"), index=False)
@@ -419,9 +455,11 @@ def aggregate_results(all_metrics, statuses, output_dir):
         )
         summary.to_csv(os.path.join(output_dir, "summary_statistics.csv"), index=False)
 
+        # Print the test summary
         print("\nPerformance Summary (Test Set, median-based):")
         print(summary[summary["Split"] == "Test"].to_string(index=False))
 
+    # Save the status table and print the counts
     status_df = pd.DataFrame(statuses)
     status_df.to_csv(os.path.join(output_dir, "processing_status.csv"), index=False)
     n_success = (status_df["Status"] == "success").sum()
@@ -432,15 +470,18 @@ def aggregate_results(all_metrics, statuses, output_dir):
 # MAIN
 # ============================================================================
 def main():
+    # Options; the set label defaults to the input folder name
     args = get_args()
     if args.gene_set is None:
         args.gene_set = os.path.basename(os.path.normpath(args.input_dir))
 
+    # Print the banner
     print()
     print("=" * 70)
     print("STEP 120: Model Training (ResNet, native PyTorch)")
     print("=" * 70)
 
+    # Use the GPU when it works and --use-cpu is not set
     gpu_ok, gpu_msg = check_gpu_available()
     use_gpu = gpu_ok and not args.use_cpu
     device = torch.device("cuda" if use_gpu else "cpu")
@@ -448,11 +489,13 @@ def main():
     print(f"Input directory: {args.input_dir}")
     print(f"Output directory: {args.output_dir}")
 
+    # Exit if the input folder is missing
     if not os.path.isdir(args.input_dir):
         print(f"ERROR: Input directory not found: {args.input_dir}")
         print("Run R/11_export_features_for_pytorch.R first.")
         sys.exit(1)
 
+    # Genes: the given list (exit if any is missing), else every gene folder
     if args.genes:
         gene_names = [g.strip() for g in args.genes.split(",") if g.strip()]
         missing = [g for g in gene_names if not os.path.isdir(os.path.join(args.input_dir, g))]
@@ -465,6 +508,7 @@ def main():
             if os.path.isdir(os.path.join(args.input_dir, d))
         )
 
+    # Exit if there is no gene
     if not gene_names:
         print(f"ERROR: no gene subfolders found in {args.input_dir}")
         sys.exit(1)
@@ -472,6 +516,7 @@ def main():
     print(f"\nProcessing {len(gene_names)} gene(s)...")
     os.makedirs(args.output_dir, exist_ok=True)
 
+    # Train each gene; record success or the error
     all_metrics = []
     statuses = []
     start_time = time.time()
@@ -487,21 +532,25 @@ def main():
             statuses.append({"Gene": gene_name, "Status": "failed", "Error": str(e),
                              "GeneSet": args.gene_set})
 
+    # Print the time and rate
     elapsed = time.time() - start_time
     print(f"\nCompleted processing {len(gene_names)} genes in {elapsed:.1f} seconds "
           f"({len(gene_names) / elapsed:.2f} genes/sec)")
 
+    # Write the combined tables unless --skip-aggregate is set
     if args.skip_aggregate:
         print("\nSkipping aggregate output because --skip-aggregate was set.")
     else:
         print("\n=== Aggregating results ===")
         aggregate_results(all_metrics, statuses, args.output_dir)
 
+    # Exit with status 1 if any gene failed
     n_failed = sum(status["Status"] != "success" for status in statuses)
     if n_failed:
         print(f"ERROR: ResNet failed for {n_failed} gene(s). See processing_status.csv for details.")
         sys.exit(1)
 
+    # Print the completion banner
     print()
     print("=" * 70)
     print("STEP 120 COMPLETE - ResNet training finished")
