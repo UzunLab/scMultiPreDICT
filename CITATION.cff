@@ -2,7 +2,6 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata below."
 title: "scMultiPreDICT: A single-cell predictive framework with transcriptomic and epigenetic signatures"
 version: 1.0.0
-date-released: 2026-12-12
 license: MIT
 type: software
 repository-code: "https://github.com/UzunLab/scMultiPreDICT"
