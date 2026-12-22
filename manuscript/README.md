@@ -3,7 +3,7 @@
 These scripts make the figures, supplementary figures and tables of the scMultiPreDICT manuscript. They start from
 the outputs of the pipeline runs (`paper_pipeline/`) and from public
 resources. The target gene lists, per-gene metrics and processed objects are archived on Zenodo:
-[10.5281/zenodo.XXXXXXX](https://doi.org/10.5281/zenodo.XXXXXXX).
+[10.5281/zenodo.25504399](https://doi.org/10.5281/zenodo.25504399).
 
 ## Setup
 
