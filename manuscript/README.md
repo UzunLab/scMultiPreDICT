@@ -42,7 +42,7 @@ needs the output of another, its header names that script.
 | `01_data_qc/` | QC tables (01; reads the pre-filter QC metrics in `tables/qc/prefilter/` from Zenodo), QC and UMAP supplementary figures (02, 03), Table S1 (04) |
 | `02_main_benchmark/` | Target genes (01–03); Figures 2, 3 and 4 (04–07, 09); model rankings (10); sensitivity to k, HVGs and window (11); peaks per gene (12); whole-tissue vs cell-type models (13, 14); R² and RMSE (15); share above threshold (16); ATAC composition analysis (17, 18); statistics (19, 20); Tables S3 and S4 (21, 22) |
 | `03_cross_sample/` | Figure 5: transfer to another sample (01) and embryo developmental stages (02) |
-| `04_feature_importance/` | TF resource download (01); SHAP collection and gene sets (02, 03, 04b, 04c); shared predictors, TF enrichment, CollecTRI ROC (05–07); GO and MSigDB enrichment (08–11); ATAC peak tables and HOMER motifs (12–16); Figure 6 and 7 panels (17, 18) |
+| `04_feature_importance/` | TF resource download (01); SHAP collection and gene sets (02, 03, 04b, 04c); shared predictors, TF enrichment, CollecTRI ROC (05–07); GO and MSigDB enrichment (08–11); ATAC peak tables and HOMER motifs (12–16); Figure 6 and 7 panels (17, 18); bootstrap intervals of the Figure 2 and 3 correlations and the CollecTRI AUROC (19) |
 | `05_cancer/` | Drug annotation download (01); SCC pseudobulk DEGs (02); Figure 8 (03–06); Table S6 (08) |
 | `06_compute_cost/` | Slurm and per-gene compute records (01, 02, Python); compute summary tables (03); Table S5 (04) |
 | `07_supplementary/` | Final supplementary figure pages S1–S31 (01, from plot objects the scripts above save to the folder given in `SCMP_PLOT_RDS`; see its header), the supplementary tables workbook (02), and a Zenodo test-prediction export (03) |
