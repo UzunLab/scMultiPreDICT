@@ -145,7 +145,7 @@ and lung adenocarcinoma).
 
 The public data the manuscript starts from are listed in [DATA_SOURCES.md](DATA_SOURCES.md). The target gene lists,
 per-gene metrics, predictions and processed objects of the manuscript are archived on Zenodo:
-[10.5281/zenodo.XXXXXXX](https://doi.org/10.5281/zenodo.XXXXXXX). The archive version matches this release
+[10.5281/zenodo.25504399](https://doi.org/10.5281/zenodo.25504399). The archive version matches this release
 (v1.0.0).
 
 ## Citation
